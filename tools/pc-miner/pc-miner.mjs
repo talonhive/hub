@@ -1,0 +1,206 @@
+#!/usr/bin/env node
+// TalonHive PC miner (feasibility test). Runs the Hub's patched Bee Engine SDK (www/vendor/bee-sdk-6.0.0-ng)
+// in Node.js on a PC, without a browser: no screen-off freezes, desktop CPU and network.
+//
+// Taps come from YOU: every Enter press in this window is one tap (real activity, as steps are on the phone),
+// with the same speed limit as walking. Nothing is generated on its own.
+//
+//   cd talonhive-hub
+//   node tools/pc-miner/pc-miner.mjs            mainnet (real NACKL)
+//   node tools/pc-miner/pc-miner.mjs --forget   delete this PC's saved connection and Mining Keys
+//   node tools/pc-miner/pc-miner.mjs --selftest load the engine and measure this PC's hashing speed, then exit
+//
+// Your wallet connection and this PC's Mining Keys are saved only on this PC, in
+// %APPDATA%\TalonHive\pc-miner (Windows) or ~/.talonhive-pc-miner. TalonHive never sees your seed phrase.
+// The Mining Keys can only mine and can be revoked in your Acki Nacki Wallet at any time.
+import { readFileSync, writeFileSync, mkdirSync, existsSync, rmSync, appendFileSync, chmodSync } from "node:fs";
+import { join, dirname } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { homedir } from "node:os";
+import { exec } from "node:child_process";
+
+// ---- the SDK expects a browser: Node has fetch, timers and crypto on its global object ----
+globalThis.window = globalThis;
+globalThis.self = globalThis;
+globalThis.Window = class Window { static [Symbol.hasInstance](x) { return x === globalThis; } };
+
+const HERE = dirname(fileURLToPath(import.meta.url));
+const SDK_DIR = join(HERE, "..", "..", "www", "vendor", "bee-sdk-6.0.0-ng");
+const APP = "0x0000000000000000000000000000000000000000000000000000000000000037";   // TalonHive Hub (GOSH)
+const EP = ["https://mainnet.ackinacki.org"];
+const CLIENT = { network: { endpoints: EP } };
+const SESSION_MS = 15000;
+const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 30, DAILY_CAP = 10000;
+
+const DATA = process.platform === "win32" && process.env.APPDATA
+  ? join(process.env.APPDATA, "TalonHive", "pc-miner") : join(homedir(), ".talonhive-pc-miner");
+mkdirSync(DATA, { recursive: true });
+const STATE = join(DATA, "state.json");     // connection + Mining Keys (secret): stays on this PC
+const LOG = join(DATA, "mining.log");       // no keys, no secrets: safe to share
+
+// ---- output ----
+const stamp = () => new Date().toISOString().slice(11, 19);
+function log(line, show = true) {
+  const text = `${stamp()} ${line}`;
+  appendFileSync(LOG, text + "\n");
+  if (show) process.stdout.write(`\r\x1b[K${text}\n`);
+  status();
+}
+let statusText = "";
+function status(text) {
+  if (text !== undefined) statusText = text;
+  if (statusText) process.stdout.write(`\r\x1b[K${statusText}`);
+}
+
+// ---- saved state (never printed) ----
+const load = () => { try { return JSON.parse(readFileSync(STATE, "utf8")); } catch { return {}; } };
+function save(s) {
+  writeFileSync(STATE, JSON.stringify(s, null, 2));
+  try { chmodSync(STATE, 0o600); } catch { /* Windows: the user profile folder is already private */ }
+}
+
+// ---- show a wallet link: printed, and as a QR code on a local page ----
+function showLink(title, link) {
+  const page = join(DATA, "wallet-link.html");
+  writeFileSync(page, `<!doctype html><meta charset="utf-8"><title>${title}</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>body{font:16px system-ui;background:#000;color:#eee;text-align:center;padding:24px}#q{display:inline-block;background:#fff;padding:16px;margin:16px}a{color:#fff;word-break:break-all;font-size:12px}</style>
+<h2>${title}</h2><p>Scan with your phone's camera, then approve in the Acki Nacki Wallet.</p>
+<div id="q"></div><p><a href="${link}">${link}</a></p>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script>new QRCode(document.getElementById("q"),{text:${JSON.stringify(link)},width:320,height:320,correctLevel:QRCode.CorrectLevel.L});</script>`);
+  const open = process.platform === "win32" ? `start "" "${page}"` : process.platform === "darwin" ? `open "${page}"` : `xdg-open "${page}"`;
+  exec(open, () => {});
+  process.stdout.write(`\r\x1b[K\n${title}\n  A page with a QR code just opened: scan it with your phone and approve in the Acki Nacki Wallet.\n  Or send this link to your phone and tap it there:\n\n${link}\n\n`);
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function retrying(fn, { untilMs = 30000, everyMs = 2000 } = {}) {
+  const deadline = Date.now() + untilMs;
+  for (;;) {
+    try { return await fn(); } catch (e) { if (Date.now() + everyMs > deadline) throw e; await sleep(everyMs); }
+  }
+}
+const errText = (e) => String((e && e.message) || e).slice(0, 600);
+
+// ---- main ----
+if (process.argv.includes("--forget")) {
+  rmSync(STATE, { force: true });
+  console.log("Forgot this PC's wallet connection and Mining Keys. (Revoke the keys in your wallet too if you like.)");
+  process.exit(0);
+}
+
+console.log("TalonHive PC miner (test) - mainnet, real NACKL. Every Enter press is one tap. Ctrl+C to stop.\n");
+const sdk = await import(pathToFileURL(join(SDK_DIR, "bee_sdk.js")).href);
+await sdk.default({ module_or_path: readFileSync(join(SDK_DIR, "bee_sdk_bg.wasm")) });
+log(`engine loaded: bee-sdk 6.0.0 + community patches (${SDK_DIR.split(/[\\/]/).slice(-1)[0]}), Node ${process.version}`);
+if (process.argv.includes("--selftest")) {   // no wallet, no keys, no network: just the engine and this PC's speed
+  const b = sdk.benchmark_hashes(12, 3000); const o = b instanceof Map ? Object.fromEntries(b) : b;
+  log(`selftest: ${Math.round(Number(o.hashes_per_sec)).toLocaleString("en-US")} hashes/s on this PC; engine OK`);
+  process.exit(0);
+}
+let st = load();
+
+// 1. Connect the wallet
+if (!st.conn) {
+  const bc = new sdk.BeeConnect();
+  const s = bc.create_shared_key_session(APP, 300, null);
+  showLink("1 of 2: connect your Acki Nacki Wallet to TalonHive (PC)", String(s.deep_link));
+  status("Waiting for you to approve in the wallet...");
+  const hello = await retrying(() => bc.wait_wallet_hello(EP, s.session_id, s.description, s.client_dh_secret, s.created_at, 150, 2000), { untilMs: 300000 });
+  st.conn = { walletName: hello.wallet_name, sessionId: s.session_id, description: s.description, sessionStateJson: hello.session_state_json };
+  save(st);
+  log(`wallet connected: ${hello.wallet_name}`);
+}
+
+// 2. Mining Keys for this PC
+if (!st.keys || !st.keys.ready) {
+  if (!st.keys) {
+    process.stdout.write(`\r\x1b[K\nNOTE: allowing mining here gives THIS PC its own Mining Keys. They replace the phone's keys for TalonHive,\nso the phone will need "Allow mining" again later. Press Enter to continue, or Ctrl+C to stop.\n`);
+    await new Promise((r) => process.stdin.once("data", r));
+    const gen = await sdk.gen_mining_keys(APP);
+    const bc = new sdk.BeeConnect();
+    const req = await bc.request_set_mining_keys(EP, st.conn.sessionId, st.conn.description, st.conn.sessionStateJson, APP, gen.public, 30, 1000);   // sends: no retry
+    if (req.updated_session_state_json) st.conn.sessionStateJson = req.updated_session_state_json;
+    st.keys = { walletName: st.conn.walletName, ownerPublic: gen.public, ownerSecret: gen.secret, minerAddress: null, ready: false };
+    save(st);
+    showLink("2 of 2: allow mining (TalonHive PC Mining Keys)", String(gen.deep_link));
+  }
+  st.keys.minerAddress = await retrying(() => sdk.get_miner_address_by_wallet_name({ client_config: CLIENT, wallet_name: st.keys.walletName }));
+  save(st);
+  status("Waiting for the Mining Keys to be confirmed on chain (approve them in the wallet)...");
+  await retrying(() => sdk.ensure_mining_keys_propagated({ client_config: CLIENT, miner_address: st.keys.minerAddress, app_id: APP, expected_owner_public: st.keys.ownerPublic, max_attempts: 150, interval_ms: 2000 }), { untilMs: 300000 });
+  st.keys.ready = true;
+  save(st);
+  log("Mining Keys confirmed on chain");
+}
+
+// 3. Mine
+log(`miner ${st.keys.minerAddress} | wallet ${st.keys.walletName} | app ${APP}`);
+let miner;
+for (let attempt = 1; ; attempt++) {
+  try {
+    log(`Miner.new (attempt ${attempt}; clearing any leftover round can take up to a minute)`);
+    miner = await sdk.Miner.new(EP, APP, st.keys.minerAddress, st.keys.ownerPublic, st.keys.ownerSecret);
+    break;
+  } catch (e) {
+    log(`Miner.new error ${errText(e)}`);
+    if (attempt >= 6) { console.log("\nCouldn't start the miner. Try again in a few minutes."); process.exit(1); }
+    await sleep(/QUEUE_OVERFLOW|queue is full/i.test(errText(e)) ? 20000 : 30000);
+  }
+}
+miner.set_submit_policy(238000, 238000, 1500, 8000);
+log("Miner.new ok | submit policy: resend round and proof for 238 s, every 1.5-8 s");
+
+let computing = false, computingWorker = "", rootsLanding = false, roundSent = 0, roundDone = 0;
+let accepted = 0, rejected = 0, tapsToday = 0, tokens = BURST, tokensAt = Date.now(), lastStatus = "";
+const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday} | Enter = tap`);
+
+function onEvent(msg) {
+  let p; try { p = JSON.parse(msg); } catch { log("callback " + msg); return; }
+  if (p.action === "tap_computed") { roundDone++; return; }
+  log("callback " + msg, false);
+  const wid = String(p.data?.worker_id ?? "");
+  if (p.action === "status_updated") {
+    const s = p.data.status;
+    if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; lastStatus = "round running: press Enter for each tap"; }
+    if (s === "submitting" && wid === computingWorker) log(`round done: ${roundSent} taps sent, ${roundDone} computed; sending it`);
+    if (["submitting", "held", "finished", "removed"].includes(s) && wid === computingWorker) { computing = false; computingWorker = ""; lastStatus = "waiting for the next round"; }
+  }
+  if (p.action === "submit_session_root") { rootsLanding = !p.error; log(p.error ? `round summary not delivered: ${p.data?.message}` : "round summary ACCEPTED by the network"); }
+  if (p.action === "interval_from_chain") log("go-ahead from the chain: sending the proof");
+  if (p.action === "send_attempt" && p.data?.outcome !== "accepted") log(`resending ${p.data.kind} (try ${p.data.attempt}): ${p.data.node_code || p.data.error}`);
+  if (p.action === "submit_session_proof") log(p.error ? `proof not delivered: ${p.data?.message}` : "proof delivered");
+  if (p.action === "session_accepted") { accepted++; log(">>> ROUND ACCEPTED: this round counts for rewards <<<"); }
+  if (p.action === "session_rejected") { rejected++; log("round rejected by the contract"); }
+  if (p.action === "preflight_failed") log(`round not sent: ${String(p.data?.reason).slice(0, 120)}`);
+  refresh();
+}
+
+setInterval(() => {
+  if (computing) return;
+  try {
+    if (miner.can_start()) { miner.start(SESSION_MS, onEvent); computing = true; log("round starting"); }
+    else if (rootsLanding && miner.can_premine()) { miner.premine(SESSION_MS, onEvent); computing = true; miner.release_submit(); log("premining the next round"); }
+  } catch (e) { log("start error " + errText(e)); }
+}, 1000);
+
+// Taps: each Enter press, within the speed limit, while a round is computing.
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => {
+  const presses = (chunk.match(/\n/g) || []).length;
+  for (let i = 0; i < presses; i++) {
+    const now = Date.now();
+    tokens = Math.min(BURST, tokens + (now - tokensAt) * MAX_TAPS_PER_MIN / 60000); tokensAt = now;
+    if (!computing || roundSent >= MAX_TAPS_PER_ROUND || tokens < 1 || tapsToday >= DAILY_CAP) continue;
+    try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; tokens--; }
+    catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); }
+  }
+  refresh();
+});
+process.on("SIGINT", () => {
+  console.log(`\n\nStopping. Today: ${tapsToday} taps, ${accepted} rounds accepted. Log: ${LOG}`);
+  try { miner.stop(); } catch { /* not running */ }
+  process.exit(0);
+});
+refresh();
