@@ -75,10 +75,28 @@ function showLink(title, link) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-async function retrying(fn, { untilMs = 30000, everyMs = 2000 } = {}) {
+// Some SDK errors (e.g. a 502 gateway page while reading the wallet profile) are thrown from the SDK's own
+// background callbacks instead of rejecting the call's promise: Node reports them as uncaught exceptions and the
+// call never settles. guarded() runs one SDK call, turns such an exception into that call's error, and gives up
+// after a time limit, so retrying() can handle it like any other error.
+let pendingReject = null;
+function guarded(fn, ms = 90000) {
+  return new Promise((resolve, reject) => {
+    const fail = (e) => { clearTimeout(timer); if (pendingReject === fail) pendingReject = null; reject(e); };
+    const timer = setTimeout(() => fail(new Error(`no answer within ${ms / 1000} s`)), ms);
+    pendingReject = fail;
+    Promise.resolve().then(fn).then((v) => { clearTimeout(timer); if (pendingReject === fail) pendingReject = null; resolve(v); }, fail);
+  });
+}
+process.on("uncaughtException", (e) => {
+  if (pendingReject) { pendingReject(e); return; }
+  console.log(`\n\nStopped by an error: ${errText(e)}\nRun the same command again: it continues where it stopped.`);
+  process.exit(1);
+});
+async function retrying(fn, { untilMs = 30000, everyMs = 2000, callMs = 90000 } = {}) {
   const deadline = Date.now() + untilMs;
   for (;;) {
-    try { return await fn(); } catch (e) { if (Date.now() + everyMs > deadline) throw e; await sleep(everyMs); }
+    try { return await guarded(fn, callMs); } catch (e) { if (Date.now() + everyMs > deadline) throw e; await sleep(everyMs); }
   }
 }
 // Errors in one line: mainnet's gateway sometimes answers with a whole HTML error page (e.g. "502: Bad gateway").
@@ -117,7 +135,7 @@ if (!st.conn) {
   const s = bc.create_shared_key_session(APP, 300, null);
   showLink("1 of 2: connect your Acki Nacki Wallet to TalonHive (PC)", String(s.deep_link));
   status("Waiting for you to approve in the wallet...");
-  const hello = await retrying(() => bc.wait_wallet_hello(EP, s.session_id, s.description, s.client_dh_secret, s.created_at, 150, 2000), { untilMs: 300000 });
+  const hello = await retrying(() => bc.wait_wallet_hello(EP, s.session_id, s.description, s.client_dh_secret, s.created_at, 150, 2000), { untilMs: 330000, callMs: 320000 });
   st.conn = { walletName: hello.wallet_name, sessionId: s.session_id, description: s.description, sessionStateJson: hello.session_state_json };
   save(st);
   log(`wallet connected: ${hello.wallet_name}`);
@@ -129,9 +147,15 @@ if (!st.keys || !st.keys.ready) {
     process.stdout.write(`\r\x1b[K\nNOTE: allowing mining here gives THIS PC its own Mining Keys. They replace the phone's keys for TalonHive,\nso the phone will need "Allow mining" again later. Press Enter to continue, or Ctrl+C to stop.\n`);
     await new Promise((r) => process.stdin.once("data", r));
     // Reads the wallet's profile first (read-only), so it is retried through gateway errors; nothing is sent yet.
-    const gen = await retrying(() => sdk.gen_mining_keys(APP), { untilMs: 120000, everyMs: 3000 });
+    const gen = await retrying(() => sdk.gen_mining_keys(APP), { untilMs: 180000, everyMs: 5000, callMs: 60000 });
     const bc = new sdk.BeeConnect();
-    const req = await bc.request_set_mining_keys(EP, st.conn.sessionId, st.conn.description, st.conn.sessionStateJson, APP, gen.public, 30, 1000);   // sends: no retry
+    let req;
+    try {   // sends: no retry (an identical resend can be refused as a duplicate)
+      req = await guarded(() => bc.request_set_mining_keys(EP, st.conn.sessionId, st.conn.description, st.conn.sessionStateJson, APP, gen.public, 30, 1000), 120000);
+    } catch (e) {
+      console.log(`\n\nCouldn't ask your wallet to approve the Mining Keys: ${errText(e)}\nIf you terminated TalonHive in your wallet, run with --forget first. Otherwise run the same command again.`);
+      process.exit(1);
+    }
     if (req.updated_session_state_json) st.conn.sessionStateJson = req.updated_session_state_json;
     st.keys = { walletName: st.conn.walletName, ownerPublic: gen.public, ownerSecret: gen.secret, minerAddress: null, ready: false };
     save(st);
@@ -140,7 +164,7 @@ if (!st.keys || !st.keys.ready) {
   st.keys.minerAddress = await retrying(() => sdk.get_miner_address_by_wallet_name({ client_config: CLIENT, wallet_name: st.keys.walletName }));
   save(st);
   status("Waiting for the Mining Keys to be confirmed on chain (approve them in the wallet)...");
-  await retrying(() => sdk.ensure_mining_keys_propagated({ client_config: CLIENT, miner_address: st.keys.minerAddress, app_id: APP, expected_owner_public: st.keys.ownerPublic, max_attempts: 150, interval_ms: 2000 }), { untilMs: 300000 });
+  await retrying(() => sdk.ensure_mining_keys_propagated({ client_config: CLIENT, miner_address: st.keys.minerAddress, app_id: APP, expected_owner_public: st.keys.ownerPublic, max_attempts: 150, interval_ms: 2000 }), { untilMs: 330000, callMs: 320000 });
   st.keys.ready = true;
   save(st);
   log("Mining Keys confirmed on chain");
@@ -152,7 +176,8 @@ let miner;
 for (let attempt = 1; ; attempt++) {
   try {
     log(`Miner.new (attempt ${attempt}; clearing any leftover round can take up to a minute)`);
-    miner = await sdk.Miner.new(EP, APP, st.keys.minerAddress, st.keys.ownerPublic, st.keys.ownerSecret);
+    status("");
+    miner = await guarded(() => sdk.Miner.new(EP, APP, st.keys.minerAddress, st.keys.ownerPublic, st.keys.ownerSecret), 150000);
     break;
   } catch (e) {
     log(`Miner.new error ${errText(e)}`);
