@@ -81,7 +81,17 @@ async function retrying(fn, { untilMs = 30000, everyMs = 2000 } = {}) {
     try { return await fn(); } catch (e) { if (Date.now() + everyMs > deadline) throw e; await sleep(everyMs); }
   }
 }
-const errText = (e) => String((e && e.message) || e).slice(0, 600);
+// Errors in one line: mainnet's gateway sometimes answers with a whole HTML error page (e.g. "502: Bad gateway").
+function errText(e) {
+  const t = String((e && e.message) || e);
+  const title = /<title>([^<]*)<\/title>/i.exec(t);
+  return (title ? t.slice(0, t.indexOf("<!DOCTYPE") >= 0 ? t.indexOf("<!DOCTYPE") : 200) + `[server error page: ${title[1].trim()}]` : t).slice(0, 600);
+}
+// Anything unexpected: say so in one line and how to continue (state is saved after every step).
+process.on("unhandledRejection", (e) => {
+  console.log(`\n\nStopped by an error: ${errText(e)}\nRun the same command again: it continues where it stopped.`);
+  process.exit(1);
+});
 
 // ---- main ----
 if (process.argv.includes("--forget")) {
@@ -118,7 +128,8 @@ if (!st.keys || !st.keys.ready) {
   if (!st.keys) {
     process.stdout.write(`\r\x1b[K\nNOTE: allowing mining here gives THIS PC its own Mining Keys. They replace the phone's keys for TalonHive,\nso the phone will need "Allow mining" again later. Press Enter to continue, or Ctrl+C to stop.\n`);
     await new Promise((r) => process.stdin.once("data", r));
-    const gen = await sdk.gen_mining_keys(APP);
+    // Reads the wallet's profile first (read-only), so it is retried through gateway errors; nothing is sent yet.
+    const gen = await retrying(() => sdk.gen_mining_keys(APP), { untilMs: 120000, everyMs: 3000 });
     const bc = new sdk.BeeConnect();
     const req = await bc.request_set_mining_keys(EP, st.conn.sessionId, st.conn.description, st.conn.sessionStateJson, APP, gen.public, 30, 1000);   // sends: no retry
     if (req.updated_session_state_json) st.conn.sessionStateJson = req.updated_session_state_json;
