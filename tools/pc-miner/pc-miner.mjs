@@ -2,11 +2,13 @@
 // TalonHive PC miner (feasibility test). Runs the Hub's patched Bee Engine SDK (www/vendor/bee-sdk-6.0.0-ng)
 // in Node.js on a PC, without a browser: no screen-off freezes, desktop CPU and network.
 //
-// Taps come from YOU: every Enter press in this window is one tap (real activity, as steps are on the phone),
-// with the same speed limit as walking. Nothing is generated on its own.
+// Taps: in manual mode every Enter press is one tap; in auto mode (--auto, the .exe's default) the miner taps on a
+// timer while a round runs, as fast as this PC computes them. Both keep the Hub's limits: 200 taps a minute,
+// 30 a round, 10,000 a day (the day's count is kept in taps.json, so restarting doesn't reset it).
 //
 //   cd talonhive-hub
-//   node tools/pc-miner/pc-miner.mjs            mainnet (real NACKL)
+//   node tools/pc-miner/pc-miner.mjs            mainnet (real NACKL), manual: Enter = one tap
+//   node tools/pc-miner/pc-miner.mjs --auto     mainnet, automatic taps
 //   node tools/pc-miner/pc-miner.mjs --forget   delete this PC's saved connection and Mining Keys
 //   node tools/pc-miner/pc-miner.mjs --selftest load the engine and measure this PC's hashing speed, then exit
 //
@@ -25,7 +27,10 @@ globalThis.self = globalThis;
 globalThis.Window = class Window { static [Symbol.hasInstance](x) { return x === globalThis; } };
 
 const HERE = dirname(fileURLToPath(import.meta.url));
-const SDK_DIR = join(HERE, "..", "..", "www", "vendor", "bee-sdk-6.0.0-ng");
+const SDK_DIR = process.env.TALONHIVE_SDK_DIR || join(HERE, "..", "..", "www", "vendor", "bee-sdk-6.0.0-ng");
+const EXE = process.env.TALONHIVE_EXE === "1";            // running as TalonHive-PC-Miner.exe (set by its launcher)
+const AUTO = !process.argv.includes("--manual") && (process.argv.includes("--auto") || EXE);
+const AUTO_EVERY_MS = 450;                                // auto: one tap attempt every 0.45 s (the limits decide)
 const APP = "0x0000000000000000000000000000000000000000000000000000000000000037";   // TalonHive Hub (GOSH)
 const EP = ["https://mainnet.ackinacki.org"];
 const CLIENT = { network: { endpoints: EP } };
@@ -37,6 +42,10 @@ const DATA = process.platform === "win32" && process.env.APPDATA
 mkdirSync(DATA, { recursive: true });
 const STATE = join(DATA, "state.json");     // connection + Mining Keys (secret): stays on this PC
 const LOG = join(DATA, "mining.log");       // no keys, no secrets: safe to share
+const TAPS = join(DATA, "taps.json");       // today's tap count (UTC day), so the daily cap survives restarts
+const today = () => new Date().toISOString().slice(0, 10);
+const loadTaps = () => { try { const t = JSON.parse(readFileSync(TAPS, "utf8")); return t.day === today() ? t.taps : 0; } catch { return 0; } };
+const saveTaps = (n) => { try { writeFileSync(TAPS, JSON.stringify({ day: today(), taps: n })); } catch { /* best effort */ } };
 
 // ---- output ----
 const stamp = () => new Date().toISOString().slice(11, 19);
@@ -75,6 +84,13 @@ function showLink(title, link) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// The .exe runs in its own console window, which closes when the program ends: on errors, wait for Enter first.
+function quit(code) {
+  if (!EXE || code === 0) process.exit(code);
+  process.stdout.write("\nPress Enter to close this window.");
+  process.stdin.resume();
+  process.stdin.once("data", () => process.exit(code));
+}
 // Some SDK errors (e.g. a 502 gateway page while reading the wallet profile) are thrown from the SDK's own
 // background callbacks instead of rejecting the call's promise: Node reports them as uncaught exceptions and the
 // call never settles. guarded() runs one SDK call, turns such an exception into that call's error, and gives up
@@ -91,7 +107,7 @@ function guarded(fn, ms = 90000) {
 process.on("uncaughtException", (e) => {
   if (pendingReject) { pendingReject(e); return; }
   console.log(`\n\nStopped by an error: ${errText(e)}\nRun the same command again: it continues where it stopped.`);
-  process.exit(1);
+  quit(1);
 });
 async function retrying(fn, { untilMs = 30000, everyMs = 2000, callMs = 90000 } = {}) {
   const deadline = Date.now() + untilMs;
@@ -108,17 +124,18 @@ function errText(e) {
 // Anything unexpected: say so in one line and how to continue (state is saved after every step).
 process.on("unhandledRejection", (e) => {
   console.log(`\n\nStopped by an error: ${errText(e)}\nRun the same command again: it continues where it stopped.`);
-  process.exit(1);
+  quit(1);
 });
 
-// ---- main ----
+// ---- main ---- (a function, not top-level await, so the .exe launcher can load this file with require())
+async function main() {
 if (process.argv.includes("--forget")) {
   rmSync(STATE, { force: true });
   console.log("Forgot this PC's wallet connection and Mining Keys. (Revoke the keys in your wallet too if you like.)");
   process.exit(0);
 }
 
-console.log("TalonHive PC miner (test) - mainnet, real NACKL. Every Enter press is one tap. Ctrl+C to stop.\n");
+console.log(`TalonHive PC miner (test) - mainnet, real NACKL. ${AUTO ? "AUTO mode: taps automatically during each round (up to 200 a minute, 30 a round, 10,000 a day)." : "Every Enter press is one tap."} Ctrl+C to stop.\n`);
 const sdk = await import(pathToFileURL(join(SDK_DIR, "bee_sdk.js")).href);
 await sdk.default({ module_or_path: readFileSync(join(SDK_DIR, "bee_sdk_bg.wasm")) });
 log(`engine loaded: bee-sdk 6.0.0 + community patches (${SDK_DIR.split(/[\\/]/).slice(-1)[0]}), Node ${process.version}`);
@@ -154,7 +171,7 @@ if (!st.keys || !st.keys.ready) {
       req = await guarded(() => bc.request_set_mining_keys(EP, st.conn.sessionId, st.conn.description, st.conn.sessionStateJson, APP, gen.public, 30, 1000), 120000);
     } catch (e) {
       console.log(`\n\nCouldn't ask your wallet to approve the Mining Keys: ${errText(e)}\nIf you terminated TalonHive in your wallet, run with --forget first. Otherwise run the same command again.`);
-      process.exit(1);
+      return quit(1);
     }
     if (req.updated_session_state_json) st.conn.sessionStateJson = req.updated_session_state_json;
     st.keys = { walletName: st.conn.walletName, ownerPublic: gen.public, ownerSecret: gen.secret, minerAddress: null, ready: false };
@@ -181,7 +198,7 @@ for (let attempt = 1; ; attempt++) {
     break;
   } catch (e) {
     log(`Miner.new error ${errText(e)}`);
-    if (attempt >= 6) { console.log("\nCouldn't start the miner. Try again in a few minutes."); process.exit(1); }
+    if (attempt >= 6) { console.log("\nCouldn't start the miner. Try again in a few minutes."); return quit(1); }
     await sleep(/QUEUE_OVERFLOW|queue is full/i.test(errText(e)) ? 20000 : 30000);
   }
 }
@@ -189,8 +206,11 @@ miner.set_submit_policy(238000, 238000, 1500, 8000);
 log("Miner.new ok | submit policy: resend round and proof for 238 s, every 1.5-8 s");
 
 let computing = false, computingWorker = "", rootsLanding = false, roundSent = 0, roundDone = 0;
-let accepted = 0, rejected = 0, tapsToday = 0, tokens = BURST, tokensAt = Date.now(), lastStatus = "";
-const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday} | Enter = tap`);
+let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt = Date.now(), lastStatus = "";
+// Taps this PC can finish in one round: every tap is a hard hash and unfinished ones are wasted. Starts at the
+// round limit, then follows what was actually computed (as the Hub does on phones).
+let tapCap = MAX_TAPS_PER_ROUND;
+const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/10,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
   let p; try { p = JSON.parse(msg); } catch { log("callback " + msg); return; }
@@ -199,8 +219,12 @@ function onEvent(msg) {
   const wid = String(p.data?.worker_id ?? "");
   if (p.action === "status_updated") {
     const s = p.data.status;
-    if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; lastStatus = "round running: press Enter for each tap"; }
-    if (s === "submitting" && wid === computingWorker) log(`round done: ${roundSent} taps sent, ${roundDone} computed; sending it`);
+    if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; lastStatus = AUTO ? "round running: tapping automatically" : "round running: press Enter for each tap"; }
+    if (s === "submitting" && wid === computingWorker) {
+      log(`round done: ${roundSent} taps sent, ${roundDone} computed; sending it`);
+      if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MAX_TAPS_PER_ROUND, roundDone + 2));
+      else if (roundSent >= tapCap) tapCap = Math.min(MAX_TAPS_PER_ROUND, tapCap + 2);
+    }
     if (["submitting", "held", "finished", "removed"].includes(s) && wid === computingWorker) { computing = false; computingWorker = ""; lastStatus = "waiting for the next round"; }
   }
   if (p.action === "submit_session_root") { rootsLanding = !p.error; log(p.error ? `round summary not delivered: ${p.data?.message}` : "round summary ACCEPTED by the network"); }
@@ -221,17 +245,24 @@ setInterval(() => {
   } catch (e) { log("start error " + errText(e)); }
 }, 1000);
 
-// Taps: each Enter press, within the speed limit, while a round is computing.
+// One tap, if every limit allows it: a round is computing, under this round's cap, the per-minute rate (token
+// bucket: 200 a minute, bursts of up to 30) and today's 10,000.
+let capLogged = false;
+function tryTap() {
+  const now = Date.now();
+  tokens = Math.min(BURST, tokens + (now - tokensAt) * MAX_TAPS_PER_MIN / 60000); tokensAt = now;
+  if (tapsToday >= DAILY_CAP) { if (!capLogged) { capLogged = true; log("today's 10,000 taps reached: mining resumes tomorrow (UTC)"); } return false; }
+  if (!computing || roundSent >= (AUTO ? tapCap : MAX_TAPS_PER_ROUND) || tokens < 1) return false;
+  try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; tokens--; saveTaps(tapsToday); return true; }
+  catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); return false; }
+}
+if (AUTO) setInterval(() => { if (tryTap()) refresh(); }, AUTO_EVERY_MS);
+// Manual: each Enter press is one tap attempt.
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
+  if (AUTO) return;
   const presses = (chunk.match(/\n/g) || []).length;
-  for (let i = 0; i < presses; i++) {
-    const now = Date.now();
-    tokens = Math.min(BURST, tokens + (now - tokensAt) * MAX_TAPS_PER_MIN / 60000); tokensAt = now;
-    if (!computing || roundSent >= MAX_TAPS_PER_ROUND || tokens < 1 || tapsToday >= DAILY_CAP) continue;
-    try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; tokens--; }
-    catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); }
-  }
+  for (let i = 0; i < presses; i++) tryTap();
   refresh();
 });
 process.on("SIGINT", () => {
@@ -240,3 +271,5 @@ process.on("SIGINT", () => {
   process.exit(0);
 });
 refresh();
+}
+main();

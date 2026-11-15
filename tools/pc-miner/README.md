@@ -3,13 +3,14 @@
 Runs the Hub's patched Bee Engine SDK (`www/vendor/bee-sdk-6.0.0-ng`) in Node.js on a PC: desktop CPU, a steady
 network and no screen-off freezes. It answers one question: do rounds and proofs get through more often from a PC?
 
-**Taps come from you:** every Enter press in its window is one tap, with the Hub's limits (200 a minute, 30 a
-round, 10,000 a day). It never makes taps on its own. We haven't found an official GOSH rule on automated taps
-(other miners offer them), so it stays manual until GOSH says what is allowed.
+**Taps:** in manual mode every Enter press in its window is one tap. In **auto mode** (`--auto`, and the `.exe`'s
+default) it taps on a timer while a round runs, adapting to what the PC computes. Both keep the Hub's limits: 200 taps a
+minute, 30 a round, 10,000 a day (the day's count is saved in `taps.json`, so restarting doesn't reset it).
 
 ```bash
 node tools/pc-miner/pc-miner.mjs --selftest   # load the engine, measure hashing speed, exit (no wallet)
-node tools/pc-miner/pc-miner.mjs              # connect wallet, allow mining, mine (mainnet, real NACKL)
+node tools/pc-miner/pc-miner.mjs              # connect wallet, allow mining, mine (mainnet, real NACKL); Enter = tap
+node tools/pc-miner/pc-miner.mjs --auto       # the same, with automatic taps
 node tools/pc-miner/pc-miner.mjs --forget     # delete this PC's saved connection and Mining Keys
 ```
 
@@ -21,3 +22,12 @@ node tools/pc-miner/pc-miner.mjs --forget     # delete this PC's saved connectio
   and `mining.log` (no keys or secrets; safe to share).
 - Node needs three small stand-ins because the SDK was built for browsers (`window`, `self`, a `Window` class);
   Node 24 already has `fetch`, timers and `crypto`.
+
+## Windows .exe
+
+`exe/build-exe.ps1` builds `exe/dist/TalonHive-PC-Miner.exe` with Node's single executable application feature: the
+launcher (`exe/launcher.cjs`), the miner and the patched Bee Engine SDK go into one exe that runs in **auto mode**
+(`--manual` for Enter taps). On first run it unpacks them to `%APPDATA%\TalonHive\pc-minerpp-<hash>\`, checked by
+SHA-256 on every start. The build needs Node 24 and fetches `postject` (the Node.js project's injector) with npx. The
+exe is unsigned, so Windows SmartScreen asks once ("More info", then "Run anyway"). The SDK patches are AGPL: their
+source is in `tools/bee-sdk/`.
