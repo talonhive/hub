@@ -179,7 +179,35 @@ function onBee(ev) {
   if (ev.type === "session_rejected") { rejected++; say("The network rejected a mining round (it happens if a round had too little walking). Keep going."); }
   if (ev.type === "error") say(`Mining note: ${ev.message.slice(0, 140)}`);
   renderMining();
+  renderNet();
 }
+
+// Net %: how well mining gets through from this phone (lowest of submits, node reads, confirmed rounds).
+function renderNet() {
+  const chip = $("#m-net"), detail = $("#m-net-detail");
+  const n = bee.netScore();
+  const show = mining || n.pct !== null;
+  chip.hidden = !show;
+  if (!show) { detail.hidden = true; return; }
+  chip.className = `netchip ${n.color}`;
+  chip.querySelector("span").innerHTML = n.pct === null ? "Net: measuring…" : `Net <b>${n.approx ? "~" : ""}${n.pct}%</b>`;
+  if (detail.hidden) return;
+  const row = (label, p, win) => `<tr><td>${label} <span style="color:var(--ink-3)">(${win})</span></td><td>${p.pct === null ? "no data yet" : `${p.pct}% <span style="color:var(--ink-3)">· ${p.n}</span>`}</td></tr>`;
+  detail.innerHTML = `<table>
+      ${row("Rounds and proofs taken by the network", n.parts.submits, "5 min")}
+      ${row("Network reads answered", n.parts.reads, "5 min")}
+      ${row("Rounds confirmed", n.parts.sessions, "15 min")}
+    </table>
+    <p>The small number is how many answers each is based on. Net % is the <b>lowest</b> of the three: it shows the real bottleneck. Green from 90%, yellow from 60%.
+    ${n.approx ? "The ~ means nothing was sent in the last few minutes (waiting for a round), so it shows the last value." : ""}</p>
+    <p>A low Net % on busy days is mostly the Acki Nacki network (its message queue full, node errors), not your phone or your connection. Retries run automatically.</p>`;
+}
+$("#m-net").addEventListener("click", () => {
+  const d = $("#m-net-detail"); d.hidden = !d.hidden;
+  $("#m-net").setAttribute("aria-expanded", String(!d.hidden));
+  renderNet();
+});
+setInterval(() => { if (document.visibilityState === "visible") renderNet(); }, 3000);
 
 async function startMiningUi() {
   busy = true; renderMining(); say("Starting the miner…");

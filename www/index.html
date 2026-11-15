@@ -55,6 +55,15 @@
   .act[disabled] { opacity: .45; cursor: default; }
   .walk { display: none; }
   .walk.open { display: block; }
+  .netchip { display: inline-flex; align-items: center; gap: 8px; margin: 2px 0 10px; padding: 6px 12px; border-radius: 99px;
+    border: 1px solid rgba(255,255,255,.12); background: rgba(255,255,255,.05); color: var(--ink); font: 600 13px/1.2 inherit; cursor: pointer; }
+  .netchip i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink-3); }
+  .netchip.good i { background: #4ade80; } .netchip.fair i { background: #fbbf24; } .netchip.poor i { background: #fb7185; }
+  .netchip.good span b { color: #4ade80; } .netchip.fair span b { color: #fbbf24; } .netchip.poor span b { color: #fb7185; }
+  .netdetail { background: rgba(255,255,255,.04); border-radius: 14px; padding: 10px 12px; margin: -2px 0 12px; font-size: 13px; color: var(--ink-2); }
+  .netdetail table { width: 100%; border-collapse: collapse; margin-bottom: 8px; }
+  .netdetail td { padding: 3px 0; } .netdetail td:last-child { text-align: right; font-variant-numeric: tabular-nums; color: var(--ink); white-space: nowrap; padding-left: 10px; }
+  .netdetail p { margin: 6px 0 0; }
   .stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin: 14px 0; }
   .stats div { background: rgba(255,255,255,.04); border-radius: 14px; padding: 10px; text-align: center; }
   .stats b { display: block; font-size: 20px; font-variant-numeric: tabular-nums; }
@@ -155,6 +164,8 @@
       <div><b id="ms-sessions">0</b><span>rounds accepted</span></div>
       <div><b id="ms-chain">–</b><span>taps on chain</span></div>
     </div>
+    <button class="netchip" id="m-net" hidden aria-expanded="false" aria-controls="m-net-detail"><i></i><span>Net –</span></button>
+    <div class="netdetail" id="m-net-detail" hidden></div>
     <button class="btn ghost" id="m-collect" hidden>Collect rewards to my wallet</button>
     <button class="linkish" id="m-log" hidden>Copy mining log (for support)</button>
     <button class="linkish" id="m-disconnect" hidden>Disconnect wallet from this phone</button>

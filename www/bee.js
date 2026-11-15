@@ -3,6 +3,8 @@
 // connects or mines. TalonHive never sees the wallet's seed phrase or keys: the wallet approves a connection,
 // then approves separate Mining Keys that can only mine and can be revoked in the wallet.
 import { MINING, pickNetwork } from "./mining.js";
+import * as net from "./netscore.js";
+net.installFetchProbe();   // count node answers for Net % (before the SDK makes any request)
 
 const SDK_DIR = "./vendor/bee-sdk-6.0.0-ng/";   // GOSH 6.0.0 + community patches, built by us (tools/bee-sdk)
 // Network: Shellnet unless this device opted into the private mainnet mode (?net=mainnet, see mining.js).
@@ -173,6 +175,7 @@ function hookConsole() {
   const orig = console.error.bind(console);
   console.error = (...a) => { logLine("console.error " + a.map((x) => (x && x.message) || String(x)).join(" ")); orig(...a); };
 }
+export { netScore } from "./netscore.js";
 export function miningLog() {
   const k = miningKeys();
   return [`TalonHive Hub mining log`, `bee-sdk ${SDK_DIR.includes("-ng") ? "6.0.0 + community patches (tools/bee-sdk)" : "6.0.0 (npm)"} | network ${NET.name} | endpoint ${EP.join(",")}`,
@@ -234,6 +237,10 @@ function onMinerMessage(msg) {
   if (p.action === "tap_computed") roundDone++;
   else logLine("callback " + msg);   // per-tap callbacks are only counted
   if (p.action === "submit_session_root") rootsLanding = !p.error;
+  // Net %: every send attempt, and each round's fate once it reached submitting.
+  if (p.action === "send_attempt" && p.data) net.recordSubmit(p.data.outcome);
+  if (p.action === "session_accepted") net.sessionResult(p.data?.worker_id, true);
+  if (p.action === "session_rejected") net.sessionResult(p.data?.worker_id, false);
   if (p.action === "send_attempt" && p.data && p.data.outcome === "ambiguous") {
     onEvent({ type: "resending", attempt: p.data.attempt, kind: p.data.kind });
   }
@@ -251,6 +258,8 @@ function onMinerMessage(msg) {
     const wid = String(p.data.worker_id ?? "");
     const mine = wid === computingWorker;
     if (st === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; }
+    if (st === "submitting") net.sessionSubmitting(wid);
+    if (st === "finished" || st === "removed") net.sessionEnded(wid);
     if (st === "submitting" && mine) {
       logLine(`round taps: ${roundSent} sent, ${roundDone} computed`);
       if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MINING.maxTapsPerSession, roundDone + 2));
