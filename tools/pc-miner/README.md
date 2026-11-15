@@ -4,7 +4,8 @@ Runs the Hub's patched Bee Engine SDK (`www/vendor/bee-sdk-6.0.0-ng`) in Node.js
 network and no screen-off freezes. It answers one question: do rounds and proofs get through more often from a PC?
 
 **Taps come from you:** every Enter press in its window is one tap, with the Hub's limits (200 a minute, 30 a
-round, 10,000 a day). It never makes taps on its own: automated taps are bot mining, which GOSH slashes.
+round, 10,000 a day). It never makes taps on its own. We haven't found an official GOSH rule on automated taps
+(other miners offer them), so it stays manual until GOSH says what is allowed.
 
 ```bash
 node tools/pc-miner/pc-miner.mjs --selftest   # load the engine, measure hashing speed, exit (no wallet)
