@@ -27,7 +27,7 @@ node tools/pc-miner/pc-miner.mjs --forget     # delete this PC's saved connectio
 
 `exe/build-exe.ps1` builds `exe/dist/TalonHive-PC-Miner.exe` with Node's single executable application feature: the
 launcher (`exe/launcher.cjs`), the miner and the patched Bee Engine SDK go into one exe that runs in **auto mode**
-(`--manual` for Enter taps). On first run it unpacks them to `%APPDATA%\TalonHive\pc-minerpp-<hash>\`, checked by
+(`--manual` for Enter taps). On first run it unpacks them to `%APPDATA%\TalonHive\pc-miner\app-<hash>\`, checked by
 SHA-256 on every start. The build needs Node 24 and fetches `postject` (the Node.js project's injector) with npx. The
 exe is unsigned, so Windows SmartScreen asks once ("More info", then "Run anyway"). The SDK patches are AGPL: their
 source is in `tools/bee-sdk/`.
