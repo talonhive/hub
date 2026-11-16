@@ -213,6 +213,7 @@ let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt
 // Taps this PC can finish in one round: every tap is a hard hash and unfinished ones are wasted. Starts at the
 // round limit, then follows what was actually computed (as the Hub does on phones).
 let tapCap = MAX_TAPS_PER_ROUND;
+let roundStartedAt = 0;                   // when the computing round started: auto taps are scheduled from here
 const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/10,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
@@ -222,7 +223,7 @@ function onEvent(msg) {
   const wid = String(p.data?.worker_id ?? "");
   if (p.action === "status_updated") {
     const s = p.data.status;
-    if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; lastStatus = AUTO ? "round running: tapping automatically" : "round running: press Enter for each tap"; }
+    if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; roundStartedAt = Date.now(); lastStatus = AUTO ? "round running: tapping automatically" : "round running: press Enter for each tap"; }
     if (s === "submitting" && wid === computingWorker) {
       log(`round done: ${roundSent} taps sent, ${roundDone} computed; sending it`);
       if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MAX_TAPS_PER_ROUND, roundDone + 2));
@@ -263,7 +264,16 @@ function tryTap() {
   try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; tokens--; saveTaps(tapsToday); return true; }
   catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); return false; }
 }
-if (AUTO) setInterval(() => { if (tryTap()) refresh(); }, AUTO_EVERY_MS);
+// Auto: keep up with the schedule (tap n is due at (n-1) x 1.7 s after the round started) and catch up after delays:
+// hashing shares this thread, so a plain 1.7 s timer fired about every 2.7 s and rounds got about 46 taps, not 70.
+// Credit is 4.7 blocks per tap (mainnet 2026-11-16: 46 taps -> mining_dur 216), so every tap matters.
+if (AUTO) setInterval(() => {
+  if (!computing) return;
+  const due = Math.min(tapCap, Math.floor((Date.now() - roundStartedAt) / AUTO_EVERY_MS) + 1);
+  let sent = 0;
+  while (roundSent < due && tryTap()) sent++;
+  if (sent) refresh();
+}, 250);
 // Manual: each Enter press is one tap attempt.
 process.stdin.setEncoding("utf8");
 process.stdin.on("data", (chunk) => {
