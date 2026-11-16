@@ -326,9 +326,7 @@ export const isMining = () => on;
 /** Feed n verified steps as taps (at most MINING.maxTapsPerSession per session). Returns how many were accepted. */
 export function addSteps(n, cadence) {
   if (!on || !computing || !miner) return 0;
-  // Pace: at most one tap per MINING.tapEveryMs since the round started, so 70 taps span the full mining duration.
-  const paced = Math.floor((Date.now() - (roundStartedAt || Date.now())) / MINING.tapEveryMs) + 1;
-  const room = Math.max(0, Math.min(tapCap, paced) - roundSent);
+  const room = Math.max(0, tapCap - roundSent);
   let ok = 0;
   for (let i = 0; i < Math.min(n, room); i++) {
     // Coordinates are the app's choice (Bee Engine docs); kept small like GOSH's example add_tap(1, 1):

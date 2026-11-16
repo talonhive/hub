@@ -83,7 +83,7 @@ function renderMining() {
   $("#m-meter").setAttribute("aria-valuenow", String(Math.round(m.energy * 100)));
   $("#m-meter").classList.toggle("full", m.capReached);
   $("#m-cap").textContent = m.capReached ? "Today's mining is complete. Nice walking!"
-    : `A mining round takes about 2 minutes and mines up to ${MINING.maxTapsPerSession} of your steps, one every ${MINING.tapEveryMs / 1000} seconds: that spacing earns the full round. Up to ${m.cap.toLocaleString("en-US")} mined steps a day; walking more is great, it just doesn't add more.`;
+    : `A mining round takes about 2 minutes and mines up to ${MINING.maxTapsPerSession} of your steps: ${MINING.maxTapsPerSession} earns the full round. Up to ${m.cap.toLocaleString("en-US")} mined steps a day; walking more is great, it just doesn't add more.`;
   const ol = $("#m-stages"); ol.textContent = "";
   m.stages.forEach((st, i) => {
     const li = document.createElement("li");
@@ -257,7 +257,7 @@ function stopMiningUi(msg, reason = "Stop mining tapped") {
   backgroundMining(false);
   renderMining();
   say(msg || (walkedMining > minedNow
-    ? `Mining stopped. ${minedNow.toLocaleString("en-US")} of ${walkedMining.toLocaleString("en-US")} steps were mined; the rest fell between rounds or above the one-step-per-1.7-seconds pace (they still count for your day).`
+    ? `Mining stopped. ${minedNow.toLocaleString("en-US")} of ${walkedMining.toLocaleString("en-US")} steps were mined; the rest fell between rounds or beyond a round's 70 (they still count for your day).`
     : `Mining stopped. ${minedNow.toLocaleString("en-US")} steps mined this time.`));
   refreshChain();
 }

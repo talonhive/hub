@@ -3,9 +3,11 @@
 Runs the Hub's patched Bee Engine SDK (`www/vendor/bee-sdk-6.0.0-ng`) in Node.js on a PC: desktop CPU, a steady
 network and no screen-off freezes. It answers one question: do rounds and proofs get through more often from a PC?
 
-**Taps:** in manual mode every Enter press in its window is one tap. In **auto mode** (`--auto`, and the `.exe`'s
-default) it taps on a timer while a round runs, adapting to what the PC computes. Both keep the Hub's limits: 200 taps a
-minute, 30 a round, 10,000 a day (the day's count is saved in `taps.json`, so restarting doesn't reset it).
+**Taps:** in manual mode every Enter press in its window is one tap (at most 200 a minute). In **auto mode** (`--auto`,
+and the `.exe`'s default) each round gets its 70 taps as soon as it starts and the miner computes them back to back, so
+the round is submitted as early as possible in the epoch (reward follows the tap count, about 4.7 blocks per tap up to
+about 330; tap spacing no longer matters). The per-round cap drops if the PC finishes fewer; 10,000 taps a day (the
+day's count is saved in `taps.json`, so restarting doesn't reset it).
 
 ```bash
 node tools/pc-miner/pc-miner.mjs --selftest   # load the engine, measure hashing speed, exit (no wallet)

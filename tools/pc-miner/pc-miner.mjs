@@ -2,9 +2,9 @@
 // TalonHive PC miner (feasibility test). Runs the Hub's patched Bee Engine SDK (www/vendor/bee-sdk-6.0.0-ng)
 // in Node.js on a PC, without a browser: no screen-off freezes, desktop CPU and network.
 //
-// Taps: in manual mode every Enter press is one tap; in auto mode (--auto, the .exe's default) the miner taps on a
-// timer while a round runs, as fast as this PC computes them. Both keep the Hub's limits: 200 taps a minute,
-// 30 a round, 10,000 a day (the day's count is kept in taps.json, so restarting doesn't reset it).
+// Taps: in manual mode every Enter press is one tap (at most 200 a minute); in auto mode (--auto, the .exe's default)
+// each round gets its 70 taps when it starts and the miner computes them back to back. Both keep 70 a round and
+// 10,000 a day (the day's count is kept in taps.json, so restarting doesn't reset it).
 //
 //   cd talonhive-hub
 //   node tools/pc-miner/pc-miner.mjs            mainnet (real NACKL), manual: Enter = one tap
@@ -30,14 +30,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SDK_DIR = process.env.TALONHIVE_SDK_DIR || join(HERE, "..", "..", "www", "vendor", "bee-sdk-6.0.0-ng");
 const EXE = process.env.TALONHIVE_EXE === "1";            // running as TalonHive-PC-Miner.exe (set by its launcher)
 const AUTO = !process.argv.includes("--manual") && (process.argv.includes("--auto") || EXE);
-// Reward follows the round's mining duration (mining_dur), capped near 330 blocks of 330 ms (about 109 s); node
-// 0.19.6 also credits about 4.7 blocks per hard tap, so 70 taps reach the cap too. 70 taps 1.7 s apart span about
-// 117 s: full duration under both rules. Faster (1.5 s: about 104 s) falls short of the cap.
-const AUTO_EVERY_MS = 1700;
+// Reward per round follows its tap count (about 4.7 blocks per tap, cap near 330: 70 taps; mainnet 2026-11-16:
+// 46 taps -> mining_dur 216). Spacing no longer matters (community side-by-side test: 1.7 s and 0.5 s paid the same);
+// what counts is finishing the 70 taps and getting the round submitted within the epoch. So auto mode hands all of a
+// round's taps to the miner when the round starts; the miner computes them back to back and submits right after.
+// (A tap timer can't do this: hashing shares the thread and delayed a 0.45-1.7 s timer to 3-14 taps per round.)
 const APP = "0x0000000000000000000000000000000000000000000000000000000000000037";   // TalonHive Hub (GOSH)
 const EP = ["https://mainnet.ackinacki.org"];
 const CLIENT = { network: { endpoints: EP } };
-const SESSION_MS = 125000;                                // a round: 70 taps x 1.7 s = 117 s, plus a margin
+const SESSION_MS = 90000;                                 // a round: time for 70 hard taps (the cap adapts if fewer finish)
 const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 70, DAILY_CAP = 10000;
 
 const DATA = process.platform === "win32" && process.env.APPDATA
@@ -213,7 +214,7 @@ let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt
 // Taps this PC can finish in one round: every tap is a hard hash and unfinished ones are wasted. Starts at the
 // round limit, then follows what was actually computed (as the Hub does on phones).
 let tapCap = MAX_TAPS_PER_ROUND;
-let roundStartedAt = 0;                   // when the computing round started: auto taps are scheduled from here
+let roundStartedAt = 0;                   // when the computing round started (for the log)
 const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/10,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
@@ -226,7 +227,7 @@ function onEvent(msg) {
     if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; roundStartedAt = Date.now(); lastStatus = AUTO ? "round running: tapping automatically" : "round running: press Enter for each tap"; }
     if (s === "submitting" && wid === computingWorker) {
       log(`round done: ${roundSent} taps sent, ${roundDone} computed; sending it`);
-      if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MAX_TAPS_PER_ROUND, roundDone + 2));
+      if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MAX_TAPS_PER_ROUND, roundDone));   // unfinished taps are wasted
       else if (roundSent >= tapCap) tapCap = Math.min(MAX_TAPS_PER_ROUND, tapCap + 2);
     }
     if (["submitting", "held", "finished", "removed"].includes(s) && wid === computingWorker) { computing = false; computingWorker = ""; lastStatus = "waiting for the next round"; }
@@ -260,19 +261,16 @@ function tryTap() {
   const now = Date.now();
   tokens = Math.min(BURST, tokens + (now - tokensAt) * MAX_TAPS_PER_MIN / 60000); tokensAt = now;
   if (tapsToday >= DAILY_CAP) { if (!capLogged) { capLogged = true; log("today's 10,000 taps reached: mining resumes tomorrow (UTC)"); } return false; }
-  if (!computing || roundSent >= (AUTO ? tapCap : MAX_TAPS_PER_ROUND) || tokens < 1) return false;
-  try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; tokens--; saveTaps(tapsToday); return true; }
+  if (!computing || roundSent >= (AUTO ? tapCap : MAX_TAPS_PER_ROUND) || (!AUTO && tokens < 1)) return false;
+  try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; if (!AUTO) tokens--; saveTaps(tapsToday); return true; }
   catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); return false; }
 }
-// Auto: keep up with the schedule (tap n is due at (n-1) x 1.7 s after the round started) and catch up after delays:
-// hashing shares this thread, so a plain 1.7 s timer fired about every 2.7 s and rounds got about 46 taps, not 70.
-// Credit is 4.7 blocks per tap (mainnet 2026-11-16: 46 taps -> mining_dur 216), so every tap matters.
+// Auto: as soon as a round is computing, give it all its taps (up to this round's cap and today's 10,000).
 if (AUTO) setInterval(() => {
-  if (!computing) return;
-  const due = Math.min(tapCap, Math.floor((Date.now() - roundStartedAt) / AUTO_EVERY_MS) + 1);
+  if (!computing || roundSent >= tapCap) return;
   let sent = 0;
-  while (roundSent < due && tryTap()) sent++;
-  if (sent) refresh();
+  while (roundSent < tapCap && tryTap()) sent++;
+  if (sent) { log(`queued ${sent} taps for this round (${roundSent}/${tapCap})`, false); refresh(); }
 }, 250);
 // Manual: each Enter press is one tap attempt.
 process.stdin.setEncoding("utf8");

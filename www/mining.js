@@ -8,12 +8,11 @@ export const MINING = {
   dailyStepCap: 10000,    // steps per day that can be mined; walking more is fine, it just doesn't add more
   maxStepsPerMin: 200,    // fastest real walking/running cadence; faster bursts (e.g. a batch of steps from the
   burstSteps: 30,         //   hardware counter after the app was closed) are not mined. burst = short catch-up allowance
-  // Reward follows a round's mining duration (mining_dur, capped near 330 blocks of 330 ms, about 109 s; node 0.19.6
-  // also credits about 4.7 blocks per tap, so 70 taps reach it too). 70 taps 1.7 s apart span about 117 s: the full
-  // duration under both rules. 15 s rounds of up to 30 taps earned well under half of that.
-  sessionMs: 125000,      // one Bee Engine round: 70 taps x 1.7 s = 117 s, plus a margin
+  // Reward per round follows its tap count (about 4.7 blocks per tap up to about 330: 70 taps; mainnet 2026-11-16:
+  // 46 taps -> mining_dur 216). Tap spacing doesn't matter (community side-by-side test); finishing the taps and
+  // submitting within the epoch does. 15 s rounds of up to 30 taps earned well under half a full round.
+  sessionMs: 125000,      // one Bee Engine round: long enough for a phone to compute 70 hard taps
   maxTapsPerSession: 70,  // upper limit; bee.js adapts it to what the phone computes (each tap is a hard hash)
-  tapEveryMs: 1700,       // pace within a round: at most one tap per 1.7 s since the round started
 };
 
 // Networks. The public Hub uses Shellnet; opening it with ?net=mainnet switches THIS device to mainnet
