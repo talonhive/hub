@@ -141,6 +141,7 @@ let miner = null, on = false, computing = false, loop = null, taps = 0, onEvent 
 let roundSent = 0, roundDone = 0;   // taps sent / computed in the current session (logged when it ends)
 let computingWorker = "";           // worker_id of the round taking taps (premine runs two rounds at once)
 let rootsLanding = false;           // the last round summary was delivered; only then is premining worthwhile
+let roundStartedAt = 0;             // when the computing round started (taps are paced from here)
 // Taps the phone can finish in one round: every tap is a high-difficulty hash and unfinished ones are wasted
 // (mainnet 2026-11-02: 23 sent, 11 computed). Starts at the configured limit, then follows what was computed.
 let tapCap = MINING.maxTapsPerSession;
@@ -239,7 +240,11 @@ function onMinerMessage(msg) {
   if (p.action === "submit_session_root") rootsLanding = !p.error;
   // Net %: every send attempt, and each round's fate once it reached submitting.
   if (p.action === "send_attempt" && p.data) net.recordSubmit(p.data.outcome);
-  if (p.action === "session_accepted") net.sessionResult(p.data?.worker_id, true);
+  if (p.action === "session_accepted") {
+    net.sessionResult(p.data?.worker_id, true);
+    const v = p.data?.verifier || {}, d = p.data?.session || {};
+    logLine(`round accepted: mining_dur ${v.mining_dur ?? "?"} (cap ~330), taps ${d.hard_count ?? "?"}, span ${d.ts_blocks ?? "?"} blocks`);
+  }
   if (p.action === "session_rejected") net.sessionResult(p.data?.worker_id, false);
   if (p.action === "send_attempt" && p.data && p.data.outcome === "ambiguous") {
     onEvent({ type: "resending", attempt: p.data.attempt, kind: p.data.kind });
@@ -257,7 +262,7 @@ function onMinerMessage(msg) {
     // With premine two rounds overlap: only the round that is computing decides whether taps are taken.
     const wid = String(p.data.worker_id ?? "");
     const mine = wid === computingWorker;
-    if (st === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; }
+    if (st === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; roundStartedAt = Date.now(); }
     if (st === "submitting") net.sessionSubmitting(wid);
     if (st === "finished" || st === "removed") net.sessionEnded(wid);
     if (st === "submitting" && mine) {
@@ -321,7 +326,9 @@ export const isMining = () => on;
 /** Feed n verified steps as taps (at most MINING.maxTapsPerSession per session). Returns how many were accepted. */
 export function addSteps(n, cadence) {
   if (!on || !computing || !miner) return 0;
-  const room = Math.max(0, tapCap - roundSent);
+  // Pace: at most one tap per MINING.tapEveryMs since the round started, so 70 taps span the full mining duration.
+  const paced = Math.floor((Date.now() - (roundStartedAt || Date.now())) / MINING.tapEveryMs) + 1;
+  const room = Math.max(0, Math.min(tapCap, paced) - roundSent);
   let ok = 0;
   for (let i = 0; i < Math.min(n, room); i++) {
     // Coordinates are the app's choice (Bee Engine docs); kept small like GOSH's example add_tap(1, 1):

@@ -30,12 +30,15 @@ const HERE = dirname(fileURLToPath(import.meta.url));
 const SDK_DIR = process.env.TALONHIVE_SDK_DIR || join(HERE, "..", "..", "www", "vendor", "bee-sdk-6.0.0-ng");
 const EXE = process.env.TALONHIVE_EXE === "1";            // running as TalonHive-PC-Miner.exe (set by its launcher)
 const AUTO = !process.argv.includes("--manual") && (process.argv.includes("--auto") || EXE);
-const AUTO_EVERY_MS = 450;                                // auto: one tap attempt every 0.45 s (the limits decide)
+// Reward follows the round's mining duration (mining_dur), capped near 330 blocks of 330 ms (about 109 s); node
+// 0.19.6 also credits about 4.7 blocks per hard tap, so 70 taps reach the cap too. 70 taps 1.7 s apart span about
+// 117 s: full duration under both rules. Faster (1.5 s: about 104 s) falls short of the cap.
+const AUTO_EVERY_MS = 1700;
 const APP = "0x0000000000000000000000000000000000000000000000000000000000000037";   // TalonHive Hub (GOSH)
 const EP = ["https://mainnet.ackinacki.org"];
 const CLIENT = { network: { endpoints: EP } };
-const SESSION_MS = 15000;
-const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 30, DAILY_CAP = 10000;
+const SESSION_MS = 125000;                                // a round: 70 taps x 1.7 s = 117 s, plus a margin
+const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 70, DAILY_CAP = 10000;
 
 const DATA = process.platform === "win32" && process.env.APPDATA
   ? join(process.env.APPDATA, "TalonHive", "pc-miner") : join(homedir(), ".talonhive-pc-miner");
@@ -231,7 +234,11 @@ function onEvent(msg) {
   if (p.action === "interval_from_chain") log("go-ahead from the chain: sending the proof");
   if (p.action === "send_attempt" && p.data?.outcome !== "accepted") log(`resending ${p.data.kind} (try ${p.data.attempt}): ${p.data.node_code || p.data.error}`);
   if (p.action === "submit_session_proof") log(p.error ? `proof not delivered: ${p.data?.message}` : "proof delivered");
-  if (p.action === "session_accepted") { accepted++; log(">>> ROUND ACCEPTED: this round counts for rewards <<<"); }
+  if (p.action === "session_accepted") {
+    accepted++;
+    const v = p.data?.verifier || {}, d = p.data?.session || {};
+    log(`>>> ROUND ACCEPTED: counts for rewards | mining_dur ${v.mining_dur ?? "?"} (cap ~330) | taps ${d.hard_count ?? "?"} | span ${d.ts_blocks ?? "?"} blocks <<<`);
+  }
   if (p.action === "session_rejected") { rejected++; log("round rejected by the contract"); }
   if (p.action === "preflight_failed") log(`round not sent: ${String(p.data?.reason).slice(0, 120)}`);
   refresh();

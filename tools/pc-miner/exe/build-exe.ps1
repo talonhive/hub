@@ -2,8 +2,9 @@
 #   1. node packs launcher.cjs + the miner + the Bee Engine SDK into sea-prep.blob
 #   2. a copy of this machine's node.exe becomes TalonHive-PC-Miner.exe
 #   3. postject (the official Node.js injector) writes the blob into it
-# Run from this folder:   powershell -ExecutionPolicy Bypass -File build-exe.ps1
+# Run from this folder:   powershell -ExecutionPolicy Bypass -File build-exe.ps1 [-Name TalonHive-PC-Miner-v2.exe]
 # Output: dist\TalonHive-PC-Miner.exe and dist\SHA256SUMS.txt. The exe is unsigned, so Windows SmartScreen may warn.
+param([string]$Name = "TalonHive-PC-Miner.exe")   # another name if the current exe is running (Windows locks it)
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
 $node = (Get-Command node).Source
@@ -13,7 +14,7 @@ node --experimental-sea-config sea-config.json
 if ($LASTEXITCODE -ne 0) { throw "blob step failed" }
 
 New-Item -ItemType Directory -Force dist | Out-Null
-$exe = Join-Path $PSScriptRoot "dist\TalonHive-PC-Miner.exe"
+$exe = Join-Path $PSScriptRoot "dist\$Name"
 Copy-Item $node $exe -Force
 
 # The copied node.exe carries Node's signature; injecting makes it invalid. Windows runs unsigned exes after a
@@ -26,6 +27,6 @@ if ($LASTEXITCODE -ne 0) { throw "postject failed" }
 
 Remove-Item sea-prep.blob
 $sum = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLower()
-"$sum  TalonHive-PC-Miner.exe" | Set-Content -Encoding ascii dist\SHA256SUMS.txt
+"$sum  $Name" | Add-Content -Encoding ascii dist\SHA256SUMS.txt
 Write-Host "built $exe"
 Write-Host "sha256 $sum"
