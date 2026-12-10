@@ -10,11 +10,23 @@ longer than that in the node's queue. These community patches fix that inside th
 | `0002-newgoblin-premine.patch` | goblingames (NewGoblin) | While one round is being delivered, the next is mined and sent once the first is through. |
 | `0003-newgoblin-premine-chain-wait.patch` | goblingames (NewGoblin) | Premine waits when the chain read is one seed rotation behind. |
 | `0004-neorider-polling-difficulty-benchmark.patch` | NeoRider | Event polling every 2.5 s only while a round runs (else 10 s), 25 instead of 100 events; difficulty in `get_miner_data`; `benchmark_hashes`. |
+| `0005-neorider-gpu-assist.patch` | NeoRider | `tap_params()` and `add_tap_nonce()`: a tap's nonce can be found outside the engine (e.g. a GPU); the engine re-checks every leaf and falls back to its own CPU search. No network code. |
+| `0006-neorider-late-proof.patch` | NeoRider | **Late proof**: a proof that expires unanswered (240 s) is signed again with the same parameters and delivery goes on until the proof deadline (max. 3 renewals, `proof_renewed`), instead of giving up and cancelling the commit. |
+| `0007-neorider-late-root.patch` | NeoRider | **Late root**: a round summary that expired unanswered is signed again only after the chain shows it never landed (seed still current), so two roots can never both execute (max. 3 renewals, `root_renewed`); root and proof deadlines may now be up to 900 s. |
 
-Sources: the four patches and `Cargo.lock` are copied unchanged from NeoRider's Nackl Digger
-(github.com/NeoRider12/Nackl-Digger, folder `bee-engine/`), which takes 0001–0003 and the `Cargo.lock` from
+Sources: the seven patches and `Cargo.lock` are copied unchanged from NeoRider's Nackl Digger
+(github.com/NeoRider12/Nackl-Digger, folder `bee-engine/`, as of commit 869e43e7, 2026-12-09), which takes 0001–0003 and the `Cargo.lock` from
 goblingames (github.com/andresCadavidT/goblingames, `source/bee-sdk-6.0.0-ng.3`). `SHA256SUMS.txt` records
 each file; the build checks them.
+
+## Review (TalonHive, 2026-12-10: patches 0004 update, 0005-0007)
+
+0004 adds a read of the wallet level (`mbi_cur`). 0005 adds local functions only (`tap_params`, `add_tap_nonce`);
+every nonce is re-verified by the engine. 0006 and 0007 re-sign the same `acceptTap` / `setCommitData` parameters
+with a new expiry and deliver them through the same path as before; 0007 re-signs a root only after the chain shows
+the expired one never landed (no double execution). No new hosts, network code or dependencies; `Cargo.lock`
+unchanged. Why it matters: in Nov 2026 our proofs were abandoned after 240 s and none landed (mainnet log,
+2026-11-16); late proof/root keep delivering up to the deadlines the app sets (root 480 s, proof 720 s).
 
 ## Review (TalonHive, 2026-11-07)
 

@@ -4,7 +4,7 @@
 //
 // Taps: in manual mode every Enter press is one tap (at most 200 a minute); in auto mode (--auto, the .exe's default)
 // each round gets its 70 taps when it starts and the miner computes them back to back. Both keep 70 a round and
-// 10,000 a day (the day's count is kept in taps.json, so restarting doesn't reset it).
+// 12,000 a day (the day's count is kept in taps.json, so restarting doesn't reset it).
 //
 //   cd talonhive-hub
 //   node tools/pc-miner/pc-miner.mjs            mainnet (real NACKL), manual: Enter = one tap
@@ -39,7 +39,7 @@ const APP = "0x0000000000000000000000000000000000000000000000000000000000000037"
 const EP = ["https://mainnet.ackinacki.org"];
 const CLIENT = { network: { endpoints: EP } };
 const SESSION_MS = 90000;                                 // a round: time for 70 hard taps (the cap adapts if fewer finish)
-const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 70, DAILY_CAP = 10000;
+const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 70, DAILY_CAP = 12000;   // the network's daily limit
 
 const DATA = process.platform === "win32" && process.env.APPDATA
   ? join(process.env.APPDATA, "TalonHive", "pc-miner") : join(homedir(), ".talonhive-pc-miner");
@@ -139,7 +139,7 @@ if (process.argv.includes("--forget")) {
   process.exit(0);
 }
 
-console.log(`TalonHive PC miner (test) - mainnet, real NACKL. ${AUTO ? "AUTO mode: taps automatically during each round (up to 200 a minute, 30 a round, 10,000 a day)." : "Every Enter press is one tap."} Ctrl+C to stop.\n`);
+console.log(`TalonHive PC miner (test) - mainnet, real NACKL. ${AUTO ? "AUTO mode: taps automatically during each round (up to 200 a minute, 30 a round, 12,000 a day)." : "Every Enter press is one tap."} Ctrl+C to stop.\n`);
 const sdk = await import(pathToFileURL(join(SDK_DIR, "bee_sdk.js")).href);
 await sdk.default({ module_or_path: readFileSync(join(SDK_DIR, "bee_sdk_bg.wasm")) });
 log(`engine loaded: bee-sdk 6.0.0 + community patches (${SDK_DIR.split(/[\\/]/).slice(-1)[0]}), Node ${process.version}`);
@@ -206,8 +206,11 @@ for (let attempt = 1; ; attempt++) {
     await sleep(/QUEUE_OVERFLOW|queue is full/i.test(errText(e)) ? 20000 : 30000);
   }
 }
-miner.set_submit_policy(238000, 238000, 1500, 8000);
-log("Miner.new ok | submit policy: resend round and proof for 238 s, every 1.5-8 s");
+// Late root / late proof (SDK patches 0006/0007): an unanswered root or proof is re-signed after its 240 s expiry
+// and delivery goes on, root up to 480 s and proof up to 720 s (as Nackl Digger, Dec 2026). In Nov our proofs were
+// dropped at 238 s and none landed. A root is re-signed only once the chain shows the old one never landed.
+miner.set_submit_policy(480000, 720000, 1500, 8000);
+log("Miner.new ok | submit policy: round summary up to 480 s, proof up to 720 s (re-signed after expiry), resent every 1.5-8 s");
 
 let computing = false, computingWorker = "", rootsLanding = false, roundSent = 0, roundDone = 0;
 let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt = Date.now(), lastStatus = "";
@@ -215,7 +218,7 @@ let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt
 // round limit, then follows what was actually computed (as the Hub does on phones).
 let tapCap = MAX_TAPS_PER_ROUND;
 let roundStartedAt = 0;                   // when the computing round started (for the log)
-const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/10,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
+const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/12,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
   let p; try { p = JSON.parse(msg); } catch { log("callback " + msg); return; }
@@ -236,6 +239,8 @@ function onEvent(msg) {
   if (p.action === "interval_from_chain") log("go-ahead from the chain: sending the proof");
   if (p.action === "send_attempt" && p.data?.outcome !== "accepted") log(`resending ${p.data.kind} (try ${p.data.attempt}): ${p.data.node_code || p.data.error}`);
   if (p.action === "submit_session_proof") log(p.error ? `proof not delivered: ${p.data?.message}` : "proof delivered");
+  if (p.action === "root_renewed") log(`round summary expired unanswered and never landed: re-signed (renewal ${p.data?.round}, ${Math.round((p.data?.left_ms || 0) / 1000)} s left)`);
+  if (p.action === "proof_renewed") log(`proof expired unanswered: re-signed (renewal ${p.data?.round}, ${Math.round((p.data?.left_ms || 0) / 1000)} s left)`);
   if (p.action === "session_accepted") {
     accepted++;
     const v = p.data?.verifier || {}, d = p.data?.session || {};
@@ -255,17 +260,17 @@ setInterval(() => {
 }, 1000);
 
 // One tap, if every limit allows it: a round is computing, under this round's cap, the per-minute rate (token
-// bucket: 200 a minute, bursts of up to 30) and today's 10,000.
+// bucket: 200 a minute, bursts of up to 30) and today's 12,000.
 let capLogged = false;
 function tryTap() {
   const now = Date.now();
   tokens = Math.min(BURST, tokens + (now - tokensAt) * MAX_TAPS_PER_MIN / 60000); tokensAt = now;
-  if (tapsToday >= DAILY_CAP) { if (!capLogged) { capLogged = true; log("today's 10,000 taps reached: mining resumes tomorrow (UTC)"); } return false; }
+  if (tapsToday >= DAILY_CAP) { if (!capLogged) { capLogged = true; log("today's 12,000 taps reached: mining resumes tomorrow (UTC)"); } return false; }
   if (!computing || roundSent >= (AUTO ? tapCap : MAX_TAPS_PER_ROUND) || (!AUTO && tokens < 1)) return false;
   try { miner.add_tap(roundSent + 1, 60); roundSent++; tapsToday++; if (!AUTO) tokens--; saveTaps(tapsToday); return true; }
   catch (e) { if (/No running workers/.test(errText(e))) { computing = false; computingWorker = ""; } else log("add_tap error " + errText(e)); return false; }
 }
-// Auto: as soon as a round is computing, give it all its taps (up to this round's cap and today's 10,000).
+// Auto: as soon as a round is computing, give it all its taps (up to this round's cap and today's 12,000).
 if (AUTO) setInterval(() => {
   if (!computing || roundSent >= tapCap) return;
   let sent = 0;

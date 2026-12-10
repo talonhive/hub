@@ -5,7 +5,7 @@
 export const MINING = {
   appDappId: "0x0000000000000000000000000000000000000000000000000000000000000037",  // issued by Acki Nacki (GOSH) for TalonHive Hub
   endpoints: ["https://shellnet.ackinacki.org"],   // default network (overridden by the private mainnet mode)
-  dailyStepCap: 10000,    // steps per day that can be mined; walking more is fine, it just doesn't add more
+  dailyStepCap: 12000,    // steps per day that can be mined (the network's daily tap limit); walking more is fine, it just doesn't add more
   maxStepsPerMin: 200,    // fastest real walking/running cadence; faster bursts (e.g. a batch of steps from the
   burstSteps: 30,         //   hardware counter after the app was closed) are not mined. burst = short catch-up allowance
   // Reward per round follows its tap count (about 4.7 blocks per tap up to about 330: 70 taps; mainnet 2026-11-16:
@@ -86,7 +86,7 @@ export function miningState(s, cfg = MINING) {
   if (!done.app) reason = "Mining switches on once Acki Nacki issues our app id.";
   else if (!done.wallet) reason = "Connect your wallet to start.";
   else if (!done.keys) reason = "Allow mining in your wallet to start.";
-  else if (capReached) reason = "You've mined today's 10,000 steps. Mining continues tomorrow.";
+  else if (capReached) reason = "You've mined today's 12,000 steps. Mining continues tomorrow.";
 
   const status = s.mining ? "mining" : !done.app ? "waiting" : current === "walk" ? "ready" : "setup";
   return {

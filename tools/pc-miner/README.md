@@ -6,7 +6,7 @@ network and no screen-off freezes. It answers one question: do rounds and proofs
 **Taps:** in manual mode every Enter press in its window is one tap (at most 200 a minute). In **auto mode** (`--auto`,
 and the `.exe`'s default) each round gets its 70 taps as soon as it starts and the miner computes them back to back, so
 the round is submitted as early as possible in the epoch (reward follows the tap count, about 4.7 blocks per tap up to
-about 330; tap spacing no longer matters). The per-round cap drops if the PC finishes fewer; 10,000 taps a day (the
+about 330; tap spacing no longer matters). The per-round cap drops if the PC finishes fewer; 12,000 taps a day (the network's limit) (the
 day's count is saved in `taps.json`, so restarting doesn't reset it).
 
 ```bash

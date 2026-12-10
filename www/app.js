@@ -71,7 +71,7 @@ function mineSteps(n) {
   const st = useTaps(r.state, ok);
   store.set("mined", st);
   minedNow += ok;
-  if (st.mined >= MINING.dailyStepCap) stopMiningUi("You've mined today's 10,000 steps. Mining continues tomorrow.", "daily cap reached");
+  if (st.mined >= MINING.dailyStepCap) stopMiningUi("You've mined today's 12,000 steps. Mining continues tomorrow.", "daily cap reached");
 }
 
 function renderMining() {
@@ -163,7 +163,7 @@ async function doAllow() {
   finally { busy = false; showLink(null); renderMining(); }
   const k = bee.miningKeys();
   if (k && k.ready && !mining && await ask({ step: "All set", title: "Mining is ready ✓",
-    body: "Start mining and walk with the app open. Each round takes about 2 minutes and mines up to 70 of your steps; up to 10,000 a day.",
+    body: "Start mining and walk with the app open. Each round takes about 2 minutes and mines up to 70 of your steps; up to 12,000 a day.",
     ok: "Start mining" })) startMiningUi();
 }
 

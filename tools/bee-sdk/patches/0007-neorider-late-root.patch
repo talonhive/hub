@@ -1,0 +1,117 @@
+diff --git a/bee_miner/src/wasm/delivery.rs b/bee_miner/src/wasm/delivery.rs
+index c2963c6..4130386 100644
+--- a/bee_miner/src/wasm/delivery.rs
++++ b/bee_miner/src/wasm/delivery.rs
+@@ -74,8 +74,9 @@ impl SubmitPolicy {
+     ) -> Self {
+         let retry_min_ms = (retry_min_ms as u64).clamp(100, 60_000);
+         Self {
+-            root_deadline_ms: (root_deadline_ms as u64).clamp(10_000, 600_000),
+-            proof_deadline_ms: (proof_deadline_ms as u64).clamp(10_000, 600_000),
++            // NeoRider: up to 15 min, so late root / late proof get their full renewal rounds
++            root_deadline_ms: (root_deadline_ms as u64).clamp(10_000, 900_000),
++            proof_deadline_ms: (proof_deadline_ms as u64).clamp(10_000, 900_000),
+             retry_min_ms,
+             retry_max_ms: (retry_max_ms as u64).clamp(retry_min_ms, 120_000),
+             ..self
+diff --git a/bee_miner/src/wasm/worker.rs b/bee_miner/src/wasm/worker.rs
+index b671e4f..641fc04 100644
+--- a/bee_miner/src/wasm/worker.rs
++++ b/bee_miner/src/wasm/worker.rs
+@@ -592,7 +592,9 @@ pub(crate) async fn run(
+             return;
+         }
+     };
+-    let root_msg = match prepare(&worker, "setCommitData", json!(root_params), signer.clone()).await
++    // NeoRider (late root): the same parameters can be signed again with a new expiry.
++    let root_value = json!(root_params);
++    let mut root_msg = match prepare(&worker, "setCommitData", root_value.clone(), signer.clone()).await
+     {
+         Ok(msg) => msg,
+         Err(e) => {
+@@ -602,21 +604,60 @@ pub(crate) async fn run(
+     };
+     diag.root_msg_id = root_msg.message_id().to_string();
+     let policy = worker.policy.get();
+-    let root_result = delivery::deliver(
+-        worker.send_contract.context().clone(),
+-        &root_msg,
+-        "root",
+-        now_ms() + policy.root_deadline_ms,
+-        policy.epoch_deadline_ms,
+-        policy,
+-        || commit_is(&worker, &data_hex),
+-        &|action, data| send_diag(&callback, worker.id, action, data),
+-        &|| worker.dropped.get(),
+-    )
+-    .await;
+-    if worker.dropped.get() {
+-        return; // freed Miner: end quietly, no settle / cancel from a zombie worker
+-    }
++    // NeoRider (late root): a root deadline longer than the message expiry (240 s) keeps the
++    // root going. Only after the old message has expired and the chain shows that it never
++    // landed (settle_root → NotLanded, the seed is still current) is a fresh copy signed, so
++    // two roots can never both execute.
++    let root_until = now_ms() + policy.root_deadline_ms;
++    let mut root_round: u32 = 0;
++    let root_result: Result<DeliveryOk, (delivery::DeliveryErr, RootSettle)> = loop {
++        let r = delivery::deliver(
++            worker.send_contract.context().clone(),
++            &root_msg,
++            "root",
++            root_until,
++            policy.epoch_deadline_ms,
++            policy,
++            || commit_is(&worker, &data_hex),
++            &|action, data| send_diag(&callback, worker.id, action, data),
++            &|| worker.dropped.get(),
++        )
++        .await;
++        if worker.dropped.get() {
++            return; // freed Miner: end quietly, no settle / cancel from a zombie worker
++        }
++        let err = match r {
++            Ok(how) => break Ok(how),
++            Err(err) => err,
++        };
++        // NewGoblin W4: decide from the chain what the failed root left behind.
++        let settle = settle_root(&worker, &root_msg, &data_hex, &err).await;
++        if worker.dropped.get() {
++            return;
++        }
++        let renew = matches!(settle, RootSettle::NotLanded)
++            && (err.kind == "deadline" || err.kind == "expired")
++            && policy.root_deadline_ms > delivery::MESSAGE_EXPIRATION_MS as u64
++            && root_round < 3
++            && root_until.saturating_sub(now_ms()) > 20_000;
++        if !renew {
++            break Err((err, settle));
++        }
++        match prepare(&worker, "setCommitData", root_value.clone(), signer.clone()).await {
++            Ok(msg) => {
++                root_round += 1;
++                send_diag(
++                    &callback,
++                    worker.id,
++                    "root_renewed",
++                    json!({"round": root_round, "message_id": msg.message_id(), "left_ms": root_until.saturating_sub(now_ms())}),
++                );
++                diag.root_msg_id = msg.message_id().to_string();
++                root_msg = msg;
++            }
++            Err(_) => break Err((err, settle)),
++        }
++    };
+ 
+     match root_result {
+         Ok(how) => {
+@@ -632,8 +673,7 @@ pub(crate) async fn run(
+                 );
+             }
+         }
+-        // NewGoblin W4: decide from the chain what the failed root left behind.
+-        Err(err) => match settle_root(&worker, &root_msg, &data_hex, &err).await {
++        Err((err, settle)) => match settle {
+             RootSettle::Landed => send_callback(
+                 &callback,
+                 CallbackData::data(

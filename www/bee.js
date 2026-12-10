@@ -214,8 +214,10 @@ async function getMiner(onWait = () => {}) {
           // come every 1.5-8 s: on 2026-11-09 a root got through on its 7th try, but its proof had only 4 tries
           // (2-30 s apart) before expiring. Resends of the same message are deduplicated by the node.
           if (typeof miner.set_submit_policy === "function") {
-            miner.set_submit_policy(238000, 238000, 1500, 8000);
-            logLine("submit policy: resend round and proof for 238 s, every 1.5-8 s");
+            // Late root / late proof (SDK patches 0006/0007): re-signed after the 240 s expiry, root up to 480 s,
+            // proof up to 720 s (Nov 2026: proofs dropped at 238 s never landed).
+            miner.set_submit_policy(480000, 720000, 1500, 8000);
+            logLine("submit policy: round summary up to 480 s, proof up to 720 s (re-signed after expiry), resent every 1.5-8 s");
           }
           return miner;
         } catch (e) {
