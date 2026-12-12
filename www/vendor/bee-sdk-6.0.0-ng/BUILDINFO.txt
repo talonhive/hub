@@ -4,7 +4,10 @@ patches:
 ddfe28cc5c6ef88f7e7751e0f0e5107dfb9557fc6815a3b16ca6aea0a6dc60b0 *patches/0001-newgoblin-delivery-and-diagnostics.patch
 1588582418a7381786be7e683cfe1510e8b3a8a3bc76cc849c06f91f69f428ff *patches/0002-newgoblin-premine.patch
 a6538dcf0f8aa5a43ecef6be79e6552d32230042a5db5704584f7795f17f610c *patches/0003-newgoblin-premine-chain-wait.patch
-24409c27c6972db924700cfe92fa2208aef1a140d234f55e9a27a4a998d472db *patches/0004-neorider-polling-difficulty-benchmark.patch
+eba7092ee298856ba68b24f23fd5a4a73c19bba4c6e18655c89061dfcd9a998e *patches/0004-neorider-polling-difficulty-benchmark.patch
+d38c272aa694e8eedead116fb2dc1b91c3f8f49360bf1142ea396de2551f01a8 *patches/0005-neorider-gpu-assist.patch
+246f15552ac5dfe9bda06d1bcbcda9a4a6e963d6777d537a470a07bee22dd48c *patches/0006-neorider-late-proof.patch
+6e287030f69c1ce01f1519a7a72fc9dea0eaa9db88a497efee19105dcbde3ab3 *patches/0007-neorider-late-root.patch
 5475d5df319aafe8dafbe613f2cb381274d34017a2cdc69868a7ca736e02a7bd *Cargo.lock
-built by: https://github.com/talonhive/hub/actions/runs/42390974234 (commit ba836a35a7ac2510f4190c12cf6b3b9d67733cce)
-toolchain: rustc 1.99.1 (58cf8f9c3 2026-10-13) | wasm-pack 0.13.1
+built by: https://github.com/talonhive/hub/actions/runs/48991302066 (commit a3d34fbe2829b229a060725237d079a98a326064)
+toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | wasm-pack 0.13.1
