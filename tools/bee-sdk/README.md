@@ -13,11 +13,20 @@ longer than that in the node's queue. These community patches fix that inside th
 | `0005-neorider-gpu-assist.patch` | NeoRider | `tap_params()` and `add_tap_nonce()`: a tap's nonce can be found outside the engine (e.g. a GPU); the engine re-checks every leaf and falls back to its own CPU search. No network code. |
 | `0006-neorider-late-proof.patch` | NeoRider | **Late proof**: a proof that expires unanswered (240 s) is signed again with the same parameters and delivery goes on until the proof deadline (max. 3 renewals, `proof_renewed`), instead of giving up and cancelling the commit. |
 | `0007-neorider-late-root.patch` | NeoRider | **Late root**: a round summary that expired unanswered is signed again only after the chain shows it never landed (seed still current), so two roots can never both execute (max. 3 renewals, `root_renewed`); root and proof deadlines may now be up to 900 s. |
+| `0008-talonhive-parallel-send.patch` | TalonHive | **Parallel send**: with more than one endpoint, every delivery attempt sends the same signed message (same id) through each endpoint at once; the first answer that took it wins, and the node deduplicates the id. One endpoint: unchanged. |
 
-Sources: the seven patches and `Cargo.lock` are copied unchanged from NeoRider's Nackl Digger
+Sources: patches 0001-0007 and `Cargo.lock` are copied unchanged from NeoRider's Nackl Digger
 (github.com/NeoRider12/Nackl-Digger, folder `bee-engine/`, as of commit 869e43e7, 2026-12-09), which takes 0001–0003 and the `Cargo.lock` from
 goblingames (github.com/andresCadavidT/goblingames, `source/bee-sdk-6.0.0-ng.3`). `SHA256SUMS.txt` records
 each file; the build checks them.
+
+## Review (TalonHive, 2026-12-13: patch 0008, our own)
+
+0008 changes only how one attempt is sent: the BOC that 0001 signs once is sent through one sending context per
+endpoint concurrently instead of through one context; the outcome classification, retries, deadlines and the
+on-chain confirmation are unchanged. Sending the same message id twice is what 0001's resend already does, and the
+node deduplicates it (`DUPLICATE_MESSAGE`), so a root or proof still executes at most once. The endpoints are the
+ones the app passes to `Miner.new` (ours: mainnet-cf.ackinacki.org, mainnet.ackinacki.org); no new hosts.
 
 ## Review (TalonHive, 2026-12-10: patches 0004 update, 0005-0007)
 

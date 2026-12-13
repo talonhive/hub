@@ -1,0 +1,106 @@
+TalonHive patch 0008 on top of 0001-0007 (gosh-sh/bee-engine v6.0.0, commit 015bc466613e7b7c41f272dc16ba0cacbf0e4d93).
+- Parallel send: when Miner.new gets more than one endpoint, it opens one sending context per endpoint, and every
+  delivery attempt sends the same signed message (same id) through all of them at once. The first answer that took
+  it wins; if none did, a duplicate (the node has it) is reported first, otherwise the first error. The node
+  deduplicates the message id, so it still runs at most once. With one endpoint nothing changes.
+- Why: mainnet 2026-12-13, through mainnet.ackinacki.org alone 0 of 31 root sends were taken; Nackl Digger, which
+  works on mainnet, sends every submission to both public endpoints (mainnet, mainnet-cf) at once.
+
+diff --git a/bee_miner/src/wasm/delivery.rs b/bee_miner/src/wasm/delivery.rs
+index 4130386..13fae60 100644
+--- a/bee_miner/src/wasm/delivery.rs
++++ b/bee_miner/src/wasm/delivery.rs
+@@ -6,6 +6,7 @@
+ //! node deduplicates it and the contract cannot run it twice; re-signing (what
+ //! a plain retry of `send_message` does) would create a second message.
+ 
++use std::cell::RefCell;
+ use std::sync::Arc;
+ 
+ use ackinacki_kit::contracts::delivery::PreparedMessage;
+@@ -13,9 +14,23 @@ use ackinacki_kit::tvm_client::error::ClientError;
+ use ackinacki_kit::tvm_client::ClientContext;
+ use futures::future::select;
+ use futures::future::Either;
++use futures::stream::FuturesUnordered;
++use futures::StreamExt;
+ use serde_json::json;
+ use serde_json::Value;
+ 
++thread_local! {
++    /// TalonHive patch 0008 (parallel send): one sending context per endpoint, set by `Miner::new` when it is
++    /// given more than one endpoint. Every attempt then sends the same BOC through all of them at once; the node
++    /// deduplicates the same message id, so it still runs at most once. Empty: send through `client` only.
++    static FANOUT: RefCell<Vec<Arc<ClientContext>>> = RefCell::new(Vec::new());
++}
++
++/// TalonHive patch 0008: the per-endpoint sending contexts (fewer than two turns parallel send off).
++pub(crate) fn set_fanout(contexts: Vec<Arc<ClientContext>>) {
++    FANOUT.with(|f| *f.borrow_mut() = contexts);
++}
++
+ /// Lifetime (`expire` header) of every message the miner signs. The SDK default is 40 s.
+ pub(crate) const MESSAGE_EXPIRATION_MS: u32 = 240_000;
+ /// `query_timeout` of the sending context: the BM answers sends in 31–50 s.
+@@ -241,7 +256,32 @@ where
+         }
+         attempt += 1;
+         let budget = policy.attempt_timeout_ms.min(hard.saturating_sub(now_ms())).max(1);
+-        let send = Box::pin(msg.send_once(client.clone()));
++        // TalonHive patch 0008: the same BOC through every endpoint at once; the first answer that took it wins.
++        // If none did, report a duplicate first (the node has it), otherwise the first error that came back.
++        let contexts: Vec<Arc<ClientContext>> = FANOUT.with(|f| f.borrow().clone());
++        let send_client = client.clone();
++        let send = Box::pin(async move {
++            if contexts.len() < 2 {
++                return msg.send_once(send_client).await;
++            }
++            let mut pending: FuturesUnordered<_> = contexts.into_iter().map(|c| msg.send_once(c)).collect();
++            let mut keep: Option<ClientError> = None;
++            while let Some(r) = pending.next().await {
++                match r {
++                    Ok(v) => return Ok(v),
++                    Err(e) => {
++                        let duplicate = classify(&e) == Attempt::Duplicate;
++                        if duplicate || keep.is_none() {
++                            keep = Some(e);
++                        }
++                        if duplicate {
++                            break;
++                        }
++                    }
++                }
++            }
++            Err(keep.expect("parallel send has at least two contexts"))
++        });
+         let timer = Box::pin(gloo_timers::future::TimeoutFuture::new(budget as u32));
+         let (outcome, code, node) = match select(send, timer).await {
+             Either::Left((Ok(r), _)) => (classify_result(r.aborted, r.exit_code), None, None),
+diff --git a/bee_miner/src/wasm/miner.rs b/bee_miner/src/wasm/miner.rs
+index cd8409e..fddfac8 100644
+--- a/bee_miner/src/wasm/miner.rs
++++ b/bee_miner/src/wasm/miner.rs
+@@ -90,6 +90,23 @@ impl Miner {
+             let context = ClientContext::new(config).map_err(|e| JsError::new(&e.to_string()))?;
+             Arc::new(context)
+         };
++        // TalonHive patch 0008 (parallel send): with more than one endpoint, a sending context per endpoint,
++        // so delivery sends every attempt through all of them at once.
++        let fanout: Vec<Arc<ClientContext>> = if endpoints.len() > 1 {
++            endpoints
++                .iter()
++                .map(|endpoint| {
++                    let mut config = ClientConfig::default();
++                    config.network.endpoints = Some(vec![endpoint.clone()]);
++                    config.network.query_timeout = delivery::SEND_QUERY_TIMEOUT_MS;
++                    config.abi.message_expiration_timeout = delivery::MESSAGE_EXPIRATION_MS;
++                    ClientContext::new(config).map(Arc::new).map_err(|e| JsError::new(&e.to_string()))
++                })
++                .collect::<Result<Vec<_>, _>>()?
++        } else {
++            Vec::new()
++        };
++        delivery::set_fanout(fanout);
+         let send_context = {
+             let mut config = ClientConfig::default();
+             config.network.endpoints = Some(endpoints);
