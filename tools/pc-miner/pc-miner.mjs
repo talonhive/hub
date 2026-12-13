@@ -37,7 +37,9 @@ const AUTO = !process.argv.includes("--manual") && (process.argv.includes("--aut
 // next tap goes in only after the previous one is computed, at most one every 1.714 s (as Nackl Digger's Classic).
 const TAP_EVERY_MS = 1714;
 const APP = "0x0000000000000000000000000000000000000000000000000000000000000037";   // TalonHive Hub (GOSH)
-const EP = ["https://mainnet.ackinacki.org"];
+// Two public endpoints, Cloudflare's first (Nackl Digger, which works on mainnet, uses both). On 2026-12-13 every
+// submit through mainnet.ackinacki.org alone was refused with QUEUE_OVERFLOW / INTERNAL_ERROR.
+const EP = ["https://mainnet-cf.ackinacki.org", "https://mainnet.ackinacki.org"];
 const CLIENT = { network: { endpoints: EP } };
 const SESSION_MS = 125000;                                // a round: 70 taps x 1.714 s = 120 s, plus a margin
 const MAX_TAPS_PER_MIN = 200, BURST = 30, MAX_TAPS_PER_ROUND = 70, DAILY_CAP = 12000;   // the network's daily limit

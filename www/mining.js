@@ -19,7 +19,7 @@ export const MINING = {
 // (real NACKL) for private testing, and ?net=shellnet switches back. Same app id on both (GOSH).
 export const NETWORKS = {
   shellnet: { name: "shellnet", endpoints: ["https://shellnet.ackinacki.org"], real: false },
-  mainnet:  { name: "mainnet",  endpoints: ["https://mainnet.ackinacki.org"],  real: true },
+  mainnet:  { name: "mainnet",  endpoints: ["https://mainnet-cf.ackinacki.org", "https://mainnet.ackinacki.org"],  real: true },   // Cloudflare first, as Nackl Digger
 };
 /** Network to use, from the page's query string and the saved choice. Returns { net, save } (save: value to store). */
 export function pickNetwork(search, saved) {
