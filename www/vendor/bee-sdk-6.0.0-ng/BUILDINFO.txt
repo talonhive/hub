@@ -8,6 +8,7 @@ eba7092ee298856ba68b24f23fd5a4a73c19bba4c6e18655c89061dfcd9a998e *patches/0004-n
 d38c272aa694e8eedead116fb2dc1b91c3f8f49360bf1142ea396de2551f01a8 *patches/0005-neorider-gpu-assist.patch
 246f15552ac5dfe9bda06d1bcbcda9a4a6e963d6777d537a470a07bee22dd48c *patches/0006-neorider-late-proof.patch
 6e287030f69c1ce01f1519a7a72fc9dea0eaa9db88a497efee19105dcbde3ab3 *patches/0007-neorider-late-root.patch
+ef9f9dee3b6b55c43c6a51328ca83c1217a48901bee04c5822ecf3a1ae38cea5 *patches/0008-talonhive-parallel-send.patch
 5475d5df319aafe8dafbe613f2cb381274d34017a2cdc69868a7ca736e02a7bd *Cargo.lock
-built by: https://github.com/talonhive/hub/actions/runs/48991302066 (commit a3d34fbe2829b229a060725237d079a98a326064)
+built by: https://github.com/talonhive/hub/actions/runs/49104138456 (commit c4ca320f767016311d9f4a1b68532436e8edcfd3)
 toolchain: rustc 1.100.1 (20ddd0171 2026-11-25) | wasm-pack 0.13.1
