@@ -222,6 +222,7 @@ let accepted = 0, rejected = 0, tapsToday = loadTaps(), tokens = BURST, tokensAt
 let tapCap = MAX_TAPS_PER_ROUND;
 let roundStartedAt = 0;                   // when the computing round started: taps are scheduled from here
 const sentThisRound = new Set();          // workers that reached submitting (a finished one that didn't was dropped)
+const lastReason = new Map();             // worker -> why it ended early, when the engine said so
 const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/12,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
@@ -229,6 +230,7 @@ function onEvent(msg) {
   if (p.action === "tap_computed") { roundDone++; return; }
   log("callback " + msg, false);
   const wid = String(p.data?.worker_id ?? "");
+  if (p.action === "complexity_unknown") lastReason.set(wid, "the node didn't answer a read (e.g. 502 Bad Gateway)");
   if (p.action === "status_updated") {
     const s = p.data.status;
     if (s === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; roundStartedAt = Date.now(); lastStatus = AUTO ? "round running: tapping automatically" : "round running: press Enter for each tap"; }
@@ -237,7 +239,10 @@ function onEvent(msg) {
       if (roundSent > roundDone) tapCap = Math.max(4, Math.min(MAX_TAPS_PER_ROUND, roundDone));   // unfinished taps are wasted
       else if (roundSent >= tapCap) tapCap = Math.min(MAX_TAPS_PER_ROUND, tapCap + 2);
     }
-    if (s === "finished" && wid === computingWorker && !sentThisRound.has(wid)) log("round dropped by the engine before sending (no time proof: taps left it no idle time) - not counted");
+    if (s === "finished" && wid === computingWorker && !sentThisRound.has(wid)) {
+      log(lastReason.has(wid) ? `round ended before sending: ${lastReason.get(wid)} - not counted`
+        : "round dropped by the engine before sending (empty time or tap proof) - not counted");
+    }
     if (s === "submitting") sentThisRound.add(wid);
     if (["submitting", "held", "finished", "removed"].includes(s) && wid === computingWorker) { computing = false; computingWorker = ""; lastStatus = "waiting for the next round"; }
   }
