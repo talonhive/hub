@@ -33,3 +33,11 @@ launcher (`exe/launcher.cjs`), the miner and the patched Bee Engine SDK go into 
 SHA-256 on every start. The build needs Node 24 and fetches `postject` (the Node.js project's injector) with npx. The
 exe is unsigned, so Windows SmartScreen asks once ("More info", then "Run anyway"). The SDK patches are AGPL: their
 source is in `tools/bee-sdk/`.
+
+## Rewards
+
+An epoch is 1,000 blocks (about 5.5 min). Its reward is only sent when the miner contract is called again at least 2
+epochs later, and the reward pool forgets an epoch about 33 min (6,000 blocks) after it (Miner.sol and
+MobileVerifiersContractGameRoot.sol in ackinacki/ackinacki). So after every accepted round the miner sends `getReward`
+itself at +12 and +20 min (retried every minute until +30 min) and logs `>>> REWARDS CLAIMED`. Ctrl+C while a claim is
+pending stops new rounds but waits for the claim; Ctrl+C again quits anyway (and may forfeit that round's reward).

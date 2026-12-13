@@ -223,6 +223,19 @@ let tapCap = MAX_TAPS_PER_ROUND;
 let roundStartedAt = 0;                   // when the computing round started: taps are scheduled from here
 const sentThisRound = new Set();          // workers that reached submitting (a finished one that didn't was dropped)
 const lastReason = new Map();             // worker -> why it ended early, when the engine said so
+const delivering = new Set();             // workers whose root / proof is being delivered
+// Rewards (Miner.sol / MobileVerifiersContractGameRoot.sol, ackinacki/ackinacki): an epoch is 1,000 blocks (about
+// 5.5 min). Its reward is sent only when the miner contract is called again at least 2 epochs later (a later accepted
+// round or getReward), and the reward pool forgets an epoch 6,000 blocks (about 33 min) after it. With rounds getting
+// through only now and then, nothing may call the contract in that window (our first accepted round, 2026-12-13, was
+// never paid). So after every accepted round: getReward at +12 min and again at +20 min, retried every minute until
+// +30 min, never while a round is being delivered. A second getReward is harmless (nothing left to send).
+let claims = [], claiming = false, stopping = false;
+function scheduleClaim() {
+  const now = Date.now();
+  claims.push({ at: [now + 12 * 60e3, now + 20 * 60e3], until: now + 30 * 60e3, round: new Date(now).toISOString().slice(11, 19) });
+  log(`reward claim scheduled for the round accepted at ${claims.at(-1).round} UTC (getReward at +12 and +20 min)`);
+}
 const refresh = () => status(`${lastStatus || "mining"} | rounds accepted ${accepted}, rejected ${rejected} | taps today ${tapsToday.toLocaleString("en-US")}/12,000 | ${AUTO ? `auto, up to ${tapCap}/round` : "Enter = tap"}`);
 
 function onEvent(msg) {
@@ -243,7 +256,8 @@ function onEvent(msg) {
       log(lastReason.has(wid) ? `round ended before sending: ${lastReason.get(wid)} - not counted`
         : "round dropped by the engine before sending (empty time or tap proof) - not counted");
     }
-    if (s === "submitting") sentThisRound.add(wid);
+    if (s === "submitting") { sentThisRound.add(wid); delivering.add(wid); }
+    if (s === "finished" || s === "removed") delivering.delete(wid);
     if (["submitting", "held", "finished", "removed"].includes(s) && wid === computingWorker) { computing = false; computingWorker = ""; lastStatus = "waiting for the next round"; }
   }
   if (p.action === "submit_session_root") { rootsLanding = !p.error; log(p.error ? `round summary not delivered: ${p.data?.message}` : "round summary ACCEPTED by the network"); }
@@ -254,6 +268,7 @@ function onEvent(msg) {
   if (p.action === "proof_renewed") log(`proof expired unanswered: re-signed (renewal ${p.data?.round}, ${Math.round((p.data?.left_ms || 0) / 1000)} s left)`);
   if (p.action === "session_accepted") {
     accepted++;
+    scheduleClaim();
     const v = p.data?.verifier || {}, d = p.data?.session || {};
     log(`>>> ROUND ACCEPTED: counts for rewards | mining_dur ${v.mining_dur ?? "?"} (cap ~330) | taps ${d.hard_count ?? "?"} | span ${d.ts_blocks ?? "?"} blocks <<<`);
   }
@@ -263,7 +278,7 @@ function onEvent(msg) {
 }
 
 setInterval(() => {
-  if (computing) return;
+  if (computing || stopping) return;
   try {
     if (miner.can_start()) { miner.start(SESSION_MS, onEvent); computing = true; log("round starting"); }
     else if (rootsLanding && miner.can_premine()) { miner.premine(SESSION_MS, onEvent); computing = true; miner.release_submit(); log("premining the next round"); }
@@ -296,10 +311,32 @@ process.stdin.on("data", (chunk) => {
   for (let i = 0; i < presses; i++) tryTap();
   refresh();
 });
-process.on("SIGINT", () => {
+setInterval(async () => {
+  const now = Date.now();
+  claims = claims.filter((c) => c.at.length && now <= c.until);
+  if (stopping && !claims.length) finish();
+  const c = claims.find((x) => x.at[0] <= now);
+  if (!c || claiming || delivering.size) return;
+  claiming = true;
+  try {
+    await guarded(() => miner.get_reward(), 120000);
+    c.at.shift();
+    log(`>>> REWARDS CLAIMED: getReward delivered for the round accepted at ${c.round} UTC <<<`);
+  } catch (e) { log(`getReward not delivered (${errText(e).slice(0, 120)}); retrying in a minute`); }
+  finally { claiming = false; }
+}, 60000);
+
+function finish() {
   console.log(`\n\nStopping. Today: ${tapsToday} taps, ${accepted} rounds accepted. Log: ${LOG}`);
   try { miner.stop(); } catch { /* not running */ }
   process.exit(0);
+}
+process.on("SIGINT", () => {
+  const pending = claims.filter((c) => c.at.length && Date.now() <= c.until);
+  if (stopping || !pending.length) finish();
+  stopping = true;
+  const left = Math.ceil((Math.max(...pending.map((c) => c.until)) - Date.now()) / 60000);
+  log(`Not starting new rounds. Waiting up to ${left} min to claim the rewards of accepted rounds (they are lost if not claimed in time). Ctrl+C again to quit anyway.`);
 });
 refresh();
 }

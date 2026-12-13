@@ -178,6 +178,7 @@ function onBee(ev) {
   if (ev.type === "session_accepted") { accepted++; say("Mining round accepted by the network. Keep walking!"); refreshChain(); }
   if (ev.type === "session_rejected") { rejected++; say("The network rejected a mining round (it happens if a round had too little walking). Keep going."); }
   if (ev.type === "error") say(`Mining note: ${ev.message.slice(0, 140)}`);
+  if (ev.type === "rewards_claimed") say("Rewards for your accepted rounds were claimed to your Acki Nacki Wallet.");
   renderMining();
   renderNet();
 }

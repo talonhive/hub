@@ -244,6 +244,7 @@ function onMinerMessage(msg) {
   if (p.action === "send_attempt" && p.data) net.recordSubmit(p.data.outcome);
   if (p.action === "session_accepted") {
     net.sessionResult(p.data?.worker_id, true);
+    scheduleClaim();
     const v = p.data?.verifier || {}, d = p.data?.session || {};
     logLine(`round accepted: mining_dur ${v.mining_dur ?? "?"} (cap ~330), taps ${d.hard_count ?? "?"}, span ${d.ts_blocks ?? "?"} blocks`);
   }
@@ -266,6 +267,8 @@ function onMinerMessage(msg) {
     const mine = wid === computingWorker;
     if (st === "computing") { computing = true; computingWorker = wid; roundSent = 0; roundDone = 0; roundStartedAt = Date.now(); }
     if (st === "submitting") net.sessionSubmitting(wid);
+    if (st === "submitting") delivering.add(wid);
+    if (st === "finished" || st === "removed") delivering.delete(wid);
     if (st === "finished" || st === "removed") net.sessionEnded(wid);
     if (st === "submitting" && mine) {
       logLine(`round taps: ${roundSent} sent, ${roundDone} computed`);
@@ -348,6 +351,34 @@ export function addSteps(n, cadence) {
 }
 
 /** Ask the miner contract to pay out accumulated rewards to the wallet. */
+// Rewards (Miner.sol / MobileVerifiersContractGameRoot.sol, ackinacki/ackinacki): an epoch is 1,000 blocks (about
+// 5.5 min). Its reward is sent only when the miner contract is called again at least 2 epochs later (a later accepted
+// round or getReward), and the reward pool forgets an epoch 6,000 blocks (about 33 min) after it. With rounds getting
+// through only now and then, nothing may call the contract in that window (our first accepted round, 2026-12-13, was
+// never paid). So after every accepted round: getReward at +12 min and again at +20 min, retried every minute until
+// +30 min, never while a round is being delivered. A second getReward is harmless (nothing left to send).
+let claims = [], claimTimer = null, claiming = false;
+const delivering = new Set();       // workers whose root / proof is being delivered (no getReward meanwhile)
+function scheduleClaim() {
+  const now = Date.now();
+  claims.push({ at: [now + 12 * 60e3, now + 20 * 60e3], until: now + 30 * 60e3 });
+  logLine("reward claim scheduled (getReward at +12 and +20 min)");
+  if (!claimTimer) claimTimer = setInterval(claimTick, 60000);
+}
+async function claimTick() {
+  const now = Date.now();
+  claims = claims.filter((c) => c.at.length && now <= c.until);
+  if (!claims.length) { clearInterval(claimTimer); claimTimer = null; return; }
+  const c = claims.find((x) => x.at[0] <= now);
+  if (!c || claiming || delivering.size) return;
+  const m = miner;
+  if (!m) return;
+  claiming = true;
+  try { await m.get_reward(); c.at.shift(); logLine("rewards claimed: getReward delivered"); onEvent({ type: "rewards_claimed" }); }
+  catch (e) { logLine("getReward not delivered " + fullError(e) + " (retrying in a minute)"); }
+  finally { claiming = false; }
+}
+
 export async function collectRewards() {
   const m = await getMiner();
   try { await m.get_reward(); logLine("get_reward ok"); }   // sends: no retry
