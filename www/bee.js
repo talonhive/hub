@@ -328,7 +328,11 @@ export const isMining = () => on;
 /** Feed n verified steps as taps (at most MINING.maxTapsPerSession per session). Returns how many were accepted. */
 export function addSteps(n, cadence) {
   if (!on || !computing || !miner) return 0;
-  const room = Math.max(0, tapCap - roundSent);
+  // One tap in flight: the engine builds the round's time proof only while no tap waits, and drops a round whose
+  // time proof is empty without sending it (bee-engine worker.rs; every round on mainnet 2026-12-13 when all 70
+  // taps were queued at once). Steps walked meanwhile still count for the day.
+  if (roundSent > roundDone) return 0;
+  const room = Math.min(1, Math.max(0, tapCap - roundSent));
   let ok = 0;
   for (let i = 0; i < Math.min(n, room); i++) {
     // Coordinates are the app's choice (Bee Engine docs); kept small like GOSH's example add_tap(1, 1):
